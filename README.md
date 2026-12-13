@@ -29,8 +29,6 @@ You can add your own to the ``categories`` list.
 
 ## Project Structure
 
-## Project Structure
-
 ```text
 roblox-scraper/
 ├── .github/
