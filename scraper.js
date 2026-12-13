@@ -23,7 +23,7 @@ try {
         "top-trending", "up-and-coming", "top-playing-now", "top-earning"
     ]
 
-    var catCountSuccess = 4;
+    var catCountSuccess = categories.length;
 
     for (const element of categories){
         try {
@@ -69,7 +69,7 @@ try {
         }
     }
 
-    console.log(`${catCountSuccess}/4 categories successfully saved`)
+    console.log(`${catCountSuccess}/${categories.length} categories successfully saved`)
 } catch (error) {
     console.error(`Scraper initialization failed: ${error.message}`);
 }   
