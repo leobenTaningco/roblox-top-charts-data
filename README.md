@@ -29,6 +29,9 @@ You can add your own to the ``categories`` list.
 
 ## Project Structure
 
+## Project Structure
+
+```text
 roblox-scraper/
 ├── .github/
 │   └── workflows/
@@ -41,7 +44,3 @@ roblox-scraper/
 ├── scraper.js
 ├── package.json
 └── README.md
-
-The data/ directory is generated automatically when the scraper runs.
-
-Each category receives its own directory containing timestamped JSON snapshots.
