@@ -1,5 +1,7 @@
 # Roblox Charts Scraper
 
+[![Roblox Scraper](https://github.com/leobenTaningco/roblox-top-charts-data/actions/workflows/scraper.yml/badge.svg)](https://github.com/leobenTaningco/roblox-top-charts-data/actions/workflows/scraper.yml)
+
 A Node.js-based scraper that collects Roblox chart data through Roblox's Explore API and saves historical JSON snapshots for future analysis.
 
 The project is designed to periodically collect Roblox game statistics, allowing us to eventually track player activity, game popularity, and changes in chart rankings over time.
