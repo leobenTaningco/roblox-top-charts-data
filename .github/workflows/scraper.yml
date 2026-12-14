@@ -2,7 +2,7 @@ name: Roblox Scraper
 
 on:
   schedule:
-    - cron: "*/5 */3 * * *" 
+    - cron: "48 */2 * * *" 
   workflow_dispatch: # Allow manual runs
 
 permissions:
