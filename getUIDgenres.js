@@ -1,10 +1,9 @@
 import "dotenv/config";
 import fs from "node:fs/promises"
+import { json2csv } from 'json-2-csv';
 
 async function getGenre(uid){
   const resSubGenre = await fetch(
-  // note to self: add timeouts because roblox api accepts only like
-  // 100 requests per minute?
     `https://games.roblox.com/v1/games?universeIds=${uid}`,
     {
       method: "GET",
@@ -50,5 +49,7 @@ for(const batch of batches){
   const uidToGet = batch.join(',');
   const response = await getGenre(uidToGet);
   
-  console.log(response)
+  const csvContents = json2csv(response);
+  await fs.appendFile(genresFilePath, csvContents); 
 }
+
