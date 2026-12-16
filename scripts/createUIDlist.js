@@ -9,7 +9,7 @@ const categories = [
 
 async function getUniverseId(fileName, category) {
   const rawData = JSON.parse(
-    await fs.readFile(`data/${category}/${fileName}`, "utf8"),
+    await fs.readFile(`../data/${category}/${fileName}`, "utf8"),
   );
 
   const universeIDlist = rawData.games.map((game) => ({
@@ -23,7 +23,7 @@ async function createUIDlist() {
   const ids = new Set();
 
   for (const cat of categories) {
-    const files = (await fs.readdir(`data/${cat}`))
+    const files = (await fs.readdir(`../data/${cat}`))
       .filter(
         (file) => file.startsWith("roblox-data") && file.endsWith(".json"),
       )
@@ -46,7 +46,7 @@ async function main() {
 	const uidList = await createUIDlist();
 	// read existing uid from csv
 	let existingUidCSV = new Set();
-	const filePath ='data/universe-ids.csv'
+	const filePath ='../data/universe-ids.csv'
 
 	try {
 		const csvFile = await fs.readFile(filePath, 'utf8');
