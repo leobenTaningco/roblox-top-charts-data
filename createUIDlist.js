@@ -66,7 +66,7 @@ async function main() {
 		return
 	}
 
-	await	fs.appendFile(filePath, newIds.join('\n') + '\n');
+	await fs.appendFile(filePath, newIds.join('\n') + '\n');
 
 	console.log("Added new values to csv file")
 }
