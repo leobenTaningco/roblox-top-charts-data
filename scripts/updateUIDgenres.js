@@ -17,7 +17,7 @@ async function getGenre(uid){
   const rawData = rawDataJSON.data;
 
   const data = rawData.map(game=>({
-    id: game.id,
+    id: game.id || uid,
     genre_l1: game.genre_l1,
     genre_l2: game.genre_l2
   }))
