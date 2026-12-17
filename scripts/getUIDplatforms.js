@@ -47,8 +47,8 @@ function sleep(ms){
 }
 
 //to read each line of universe-ids.csv
-const uidFilePath = '../data/universe-ids.csv';
-const platformsFilePath = '../data/platforms.csv'
+const uidFilePath = './data/universe-ids.csv';
+const platformsFilePath = './data/platforms.csv'
 const uidFile = await fs.readFile(uidFilePath, 'utf8');
 const uids = uidFile.split(/\r?\n/)
               .filter(Boolean);

@@ -38,8 +38,8 @@ function chunkArray(arr,size){
 }
 
 //to read each line of universe-ids.csv
-const uidFilePath = '../data/universe-ids.csv';
-const genresFilePath = '../data/genres.csv'
+const uidFilePath = './data/universe-ids.csv';
+const genresFilePath = './data/genres.csv'
 const uidFile = await fs.readFile(uidFilePath, 'utf8');
 const uids = uidFile.split(/\r?\n/)
               .filter(Boolean);
