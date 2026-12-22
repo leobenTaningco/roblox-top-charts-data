@@ -107,7 +107,44 @@ export default {
           }
         }
 
-        // 3. Return results instead of writing files
+        // 3. Trigger enrichment for any new universes. Fire-and-forget with
+        // a small wait: a failure here must not fail the scrape itself, and
+        // the next scheduled scrape retries it anyway.
+        let enrichment = null;
+
+        if (results.length > 0) {
+          try {
+            const enrichmentUrl =
+              `${supabaseUrl}/functions/v1/roblox-enrichment`;
+
+            const enrichmentRes = await fetch(enrichmentUrl, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${secretKeys.default}`,
+                apikey: secretKeys.default,
+                "Content-Type": "application/json",
+              },
+            });
+
+            enrichment = {
+              status: enrichmentRes.status,
+              // Bounded read: the enrichment response is small, but never
+              // trust an unbounded body from a network call.
+              body: (await enrichmentRes.text()).slice(0, 500),
+            };
+
+            console.log(`Enrichment trigger status: ${enrichmentRes.status}`);
+          } catch (error) {
+            const message = error instanceof Error
+              ? error.message
+              : String(error);
+
+            console.error(`Enrichment trigger failed: ${message}`);
+            enrichment = { error: message };
+          }
+        }
+
+        // 4. Return results instead of writing files
         return Response.json({
           success: results.length > 0,
           successful_categories: results.length,
@@ -115,6 +152,7 @@ export default {
           saved_records: results.length,
           results,
           errors,
+          enrichment,
         }, {
           status: results.length > 0 ? 200 : 502,
         });

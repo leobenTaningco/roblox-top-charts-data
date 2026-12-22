@@ -501,6 +501,12 @@
       "verify_jwt": false,
       "import_map": "./functions/roblox-scraper/deno.json",
       "entrypoint": "./functions/roblox-scraper/index.ts"
+    },
+    "roblox-enrichment": {
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/roblox-enrichment/deno.json",
+      "entrypoint": "./functions/roblox-enrichment/index.ts"
     }
   }
 }
