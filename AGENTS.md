@@ -102,6 +102,24 @@ The dashboard is publicly readable.
 - Never commit secrets or populated environment files.
 - Use environment variables for configuration.
 
+
+## Git and Pull Request Workflow
+
+- Never implement feature work directly on main.
+- Create a descriptive feature or fix branch.
+- Keep changes scoped to the assigned task.
+- Run relevant tests before pushing.
+- Push completed work to the remote repository.
+- Open a GitHub Pull Request targeting main.
+- Include a summary of changes.
+- Include tests executed and their results.
+- Mention known issues and incomplete work.
+- Never merge your own pull requests.
+- Never force-push or rewrite shared branch history
+  without explicit approval.
+
+Do not claim a PR was created unless GitHub confirms it.
+
 ## 6. Coding Practices
 
 - Use TypeScript.
