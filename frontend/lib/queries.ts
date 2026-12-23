@@ -1,4 +1,5 @@
 import { supabase } from "./supabase";
+import { HISTORY_RANGES, type HistoryRangeKey } from "./types";
 import type {
   CategorySnapshot,
   ChartCategory,
@@ -150,6 +151,20 @@ async function fetchGameEnrichment(universeIds: number[]): Promise<{
   return { byUniverseId, unavailable: false };
 }
 
+/** Enrichment for one game (game detail page); null when the game is not enriched. */
+export async function fetchGameEnrichmentById(universeId: number): Promise<GameEnrichment | null> {
+  const { data, error } = await supabase
+    .from("game_enrichment")
+    .select(
+      "universe_id, genre_l1, genre_l2, desktop_enabled, mobile_enabled, tablet_enabled, console_enabled",
+    )
+    .eq("universe_id", universeId)
+    .maybeSingle();
+
+  if (error) throw error;
+  return (data as GameEnrichment | null) ?? null;
+}
+
 async function fetchSnapshotRows(category: string, scrapedAt: string): Promise<GameStatRow[]> {
   const { data, error } = await supabase
     .from("game_stats")
@@ -161,6 +176,108 @@ async function fetchSnapshotRows(category: string, scrapedAt: string): Promise<G
 
   if (error) throw error;
   return data as GameStatRow[];
+}
+
+/**
+ * Query game_stats rows for one game across every category within a UTC window,
+ * paginated by timestamp so a dense multi-category history never risks a response
+ * limit. Rows keep their chart_category, so the UI can see each entry.
+ */
+export async function fetchGameStatsPage(
+  universeId: number,
+  fromUtc: string,
+  toUtc: string,
+  page: number,
+  pageSize: number,
+): Promise<{ data: GameStatRow[] | null; error: string | null }> {
+  const { data, error } = await supabase
+    .from("game_stats")
+    .select(
+      "universe_id, chart_category, game_name, current_player_count, total_upvotes, total_downvotes, content_maturity, genre_l1, scraped_at",
+    )
+    .eq("universe_id", universeId)
+    .gte("scraped_at", fromUtc)
+    .lt("scraped_at", toUtc)
+    .order("scraped_at", { ascending: true })
+    .range(page * pageSize, page * pageSize + pageSize - 1);
+
+  if (error) return { data: null, error: error.message };
+  return { data: (data ?? []) as GameStatRow[], error: null };
+}
+
+/**
+ * Resolve the UTC window for a history cadence. The window ends "now" and runs
+ * back one cadence, so it always covers the freshest snapshots — a snapped,
+ * epoch-aligned end could lag the latest data by a whole cadence on "3d" or wider.
+ */
+export function resolveHistoryRange(range: HistoryRangeKey): { fromUtc: string; toUtc: string } {
+  const hours = HISTORY_RANGES.find((r) => r.key === range)?.hours ?? 72;
+  const end = Date.now();
+  return {
+    fromUtc: new Date(end - hours * 3_600_000).toISOString(),
+    toUtc: new Date(end).toISOString(),
+  };
+}
+
+export interface GenreStat {
+  genre_l1: string;
+  total_players: number;
+  game_count: number;
+  avg_like_ratio: number | null;
+  total_upvotes: number;
+  total_downvotes: number;
+}
+
+/** Aggregate total players and like ratio per genre_l1 from the latest category snapshots. */
+export async function getGenreAggregations(): Promise<GenreStat[]> {
+  // Get latest snapshots for all categories. Each category is fetched
+  // independently (Promise.allSettled): one failing category must not wipe
+  // out the other genres — a partial archive is worse than a wrong one.
+  const latestMap = await getLatestSnapshots();
+  const snapshots = await Promise.allSettled(
+    Object.entries(latestMap).map(([category, info]) => fetchSnapshotRows(category, info.scraped_at)),
+  );
+
+  const allRows: GameStatRow[] = [];
+  snapshots.forEach((result) => {
+    if (result.status === "fulfilled") allRows.push(...result.value);
+    else console.error("Could not load one category's latest snapshot; excluding it.", result.reason);
+  });
+
+  // Deduplicate by universe_id (a game might appear in multiple categories)
+  const uniqueGames = new Map<number, GameStatRow>();
+  for (const r of allRows) {
+    if (!uniqueGames.has(r.universe_id)) {
+      uniqueGames.set(r.universe_id, r);
+    }
+  }
+
+  const genreMap = new Map<string, { players: number; count: number; up: number; down: number }>();
+  for (const g of uniqueGames.values()) {
+    const genre = g.genre_l1 || "Uncategorized";
+    const cur = genreMap.get(genre) || { players: 0, count: 0, up: 0, down: 0 };
+    cur.players += g.current_player_count;
+    cur.count += 1;
+    cur.up += g.total_upvotes || 0;
+    cur.down += g.total_downvotes || 0;
+    genreMap.set(genre, cur);
+  }
+
+  const results: GenreStat[] = [];
+  for (const [genre_l1, stats] of genreMap.entries()) {
+    const totalVotes = stats.up + stats.down;
+    const avg_like_ratio = totalVotes > 0 ? Math.round((stats.up / totalVotes) * 100) : null;
+    results.push({
+      genre_l1,
+      total_players: stats.players,
+      game_count: stats.count,
+      avg_like_ratio,
+      total_upvotes: stats.up,
+      total_downvotes: stats.down,
+    });
+  }
+
+  return results.sort((a, b) => b.total_players - a.total_players);
 }
 
 /** All snapshots of one game across every category (for the game detail page). */
