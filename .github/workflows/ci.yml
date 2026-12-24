@@ -3,19 +3,19 @@ name: CI
 on:
   push:
     branches: [main]
-  # Allows running this workflow manually from the Actions tab, e.g. to test
-  # it on a feature branch before it reaches main.
+
+  pull_request:
+    branches: [main]
+
   workflow_dispatch:
 
-# Least privilege: jobs only need to read the repository. No write access to
-# contents, PRs, or deployments.
+# Least privilege: CI only needs repository read access.
 permissions:
   contents: read
 
-# On rapid successive pushes to main, only the latest push runs; superseded
-# in-flight runs are cancelled.
+# Cancel outdated runs for the same PR or branch.
 concurrency:
-  group: ci-main-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -27,6 +27,7 @@ jobs:
     name: Frontend
     runs-on: ubuntu-latest
     timeout-minutes: 15
+
     defaults:
       run:
         working-directory: frontend
@@ -39,23 +40,34 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 22
-          # Cache the npm cache (not node_modules) keyed on the frontend
-          # lockfile; node_modules itself is repopulated by npm ci.
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
+        id: npm_ci
         run: npm ci
 
-      # Foundation only: proves npm ci succeeds against the lockfile. Lint,
-      # typecheck, tests, and build are added by the frontend CI task.
+      # Foundation only. Lint, typecheck, tests, and build
+      # will be added in subsequent CI improvements.
       - name: Verify install
+        id: verify_install
         run: npx --no-install next --version
+
+      - name: Frontend CI Summary
+        if: always()
+        run: |
+          echo "## Frontend CI" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Check | Result |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Dependency installation | ${{ steps.npm_ci.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Next.js verification | ${{ steps.verify_install.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
 
   backend:
     name: Backend
     runs-on: ubuntu-latest
     timeout-minutes: 10
+
     defaults:
       run:
         working-directory: backend
@@ -72,26 +84,33 @@ jobs:
           cache-dependency-path: backend/package-lock.json
 
       - name: Install dependencies
+        id: npm_ci
         run: npm ci
 
-      # Foundation only: proves npm ci produced a tree consistent with the
-      # lockfile. Syntax checks, linting, and tests are added by the backend
-      # CI task.
-      - name: Verify install
+      - name: Verify dependency tree
+        id: verify_dependencies
         run: npm ls --depth=0
 
       - name: Setup Deno
+        id: setup_deno
         uses: denoland/setup-deno@v2
         with:
-          # Exact version, matching the local development environment; the
-          # committed deno.lock pins the dependencies themselves.
           deno-version: 2.9.10
-          # Cache Deno modules keyed on the edge function's lockfile.
           cache: true
           cache-hash: ${{ hashFiles('backend/supabase/functions/roblox-scraper/deno.lock') }}
 
-      # Fail the job if the edge function's deno.lock is stale relative to
-      # deno.json / index.ts imports. Verified locally: exits 1 on a stale
-      # lockfile, 0 on a valid one.
       - name: Verify Deno lockfile
+        id: verify_deno
         run: deno cache --frozen-lockfile supabase/functions/roblox-scraper/index.ts
+
+      - name: Backend CI Summary
+        if: always()
+        run: |
+          echo "## Backend CI" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Check | Result |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Dependency installation | ${{ steps.npm_ci.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Dependency tree | ${{ steps.verify_dependencies.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Deno setup | ${{ steps.setup_deno.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Deno lockfile | ${{ steps.verify_deno.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
