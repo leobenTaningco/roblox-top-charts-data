@@ -173,3 +173,12 @@ Do not claim that something works unless it has been verified.
 6. Never modify remote branches or repository settings without approval.
 7. User approval applies only to the specific operation presented.
 8. If changes occur after approval, request approval again.
+
+
+## Data chart timespans
+When creating a new chart/graph, each graph should contain a toggle for the span of the historical data to be seen, specifically the following:
+- 3 hours
+- daily 
+- 3 days
+- weekly
+- monthly
