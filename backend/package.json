@@ -1,8 +1,15 @@
 {
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
     "supabase": "^3.6.0"
   },
   "type": "module",
+  "scripts": {
+    "lint": "eslint lib/ test/ scripts/importEnrichment.js",
+    "test": "node --test \"test/*.test.js\"",
+    "test:dry-run": "node scripts/importEnrichment.js --dry-run"
+  },
   "dependencies": {
     "@supabase/supabase-js": "^2",
     "dotenv": "^18.0.10",
