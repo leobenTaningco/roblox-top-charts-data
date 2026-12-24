@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  # Allows running this workflow manually from the Actions tab, e.g. to test
+  # it on a feature branch before it reaches main.
+  workflow_dispatch:
+
+# Least privilege: jobs only need to read the repository. No write access to
+# contents, PRs, or deployments.
+permissions:
+  contents: read
+
+# On rapid successive pushes to main, only the latest push runs; superseded
+# in-flight runs are cancelled.
+concurrency:
+  group: ci-main-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          # Cache the npm cache (not node_modules) keyed on the frontend
+          # lockfile; node_modules itself is repopulated by npm ci.
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Foundation only: proves npm ci succeeds against the lockfile. Lint,
+      # typecheck, tests, and build are added by the frontend CI task.
+      - name: Verify install
+        run: npx --no-install next --version
+
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Foundation only: proves npm ci produced a tree consistent with the
+      # lockfile. Syntax checks, linting, and tests are added by the backend
+      # CI task.
+      - name: Verify install
+        run: npm ls --depth=0
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          # Exact version, matching the local development environment; the
+          # committed deno.lock pins the dependencies themselves.
+          deno-version: 2.9.10
+          # Cache Deno modules keyed on the edge function's lockfile.
+          cache: true
+          cache-hash: ${{ hashFiles('backend/supabase/functions/roblox-scraper/deno.lock') }}
+
+      # Fail the job if the edge function's deno.lock is stale relative to
+      # deno.json / index.ts imports. Verified locally: exits 1 on a stale
+      # lockfile, 0 on a valid one.
+      - name: Verify Deno lockfile
+        run: deno cache --frozen-lockfile supabase/functions/roblox-scraper/index.ts
