@@ -19,6 +19,7 @@ import {
 import { formatCount, formatUtc, likeRatio } from "@/lib/format";
 import { GameHistoryChart } from "@/components/GameHistoryChart";
 import { GenreChart } from "@/components/GenreChart";
+import { GenreTrendChart } from "@/components/GenreTrendChart";
 
 interface GameSummary {
   latest: GameStatRow;
@@ -167,6 +168,17 @@ export default function GameDetailPage() {
               Genre landscape
             </h2>
             <GenreChart genres={genres} currentGenre={enrichment?.genre_l1 ?? summary!.latest.genre_l1} />
+          </section>
+
+          {/* Genre popularity over time — scoped by the same range toggle as the timeline above. */}
+          <section aria-labelledby="genre-trend-heading" className="mt-6">
+            <h2 id="genre-trend-heading" className="text-sm font-semibold uppercase tracking-wide text-ink">
+              Genre trend
+              <span className="ml-2 font-mono text-data font-normal normal-case text-ink-faint">
+                {rangeLabel(range)}
+              </span>
+            </h2>
+            <GenreTrendChart range={range} />
           </section>
         </>
       )}

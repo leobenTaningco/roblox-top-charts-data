@@ -10,6 +10,7 @@ const NAV_ITEMS = [
   { href: "/", label: "Overview" },
   { href: "/genres", label: "Genres" },
   { href: "/data", label: "Data" },
+  { href: "/growth", label: "Growth" },
 ];
 
 export function SiteHeader() {
