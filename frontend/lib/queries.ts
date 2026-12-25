@@ -359,6 +359,54 @@ export async function getGenreTrend(
   );
 }
 
+/** Aggregate total players and game count per genre_l1 within a UTC window.
+ * Games appearing in multiple categories are deduplicated per pass (each game
+ * counted once per scrape pass). Returns top N genres sorted by total players.
+ */
+export async function getGenreStats(
+  fromUtc: string,
+  toUtc: string,
+  limit = 10,
+): Promise<{ genre: string; totalPlayers: number; gameCount: number }[]> {
+  const points = await getGenreTrend(fromUtc, toUtc);
+
+  // Group points by genre, summing total_players and counting games per pass.
+  const genreMap = new Map<string, { totalPlayers: number; gameCount: Set<string> }>();
+  for (const p of points) {
+    const genre = p.genre_l1 || "Uncategorized";
+    const cur = genreMap.get(genre) || { totalPlayers: 0, gameCount: new Set() };
+    cur.totalPlayers += p.total_players;
+    cur.gameCount.add(p.scraped_at);
+    genreMap.set(genre, cur);
+  }
+
+  // Convert to array and sort by total players desc.
+  const results = Array.from(genreMap.entries()).map(
+    ([genre, { totalPlayers, gameCount }]) => ({
+      genre,
+      totalPlayers,
+      gameCount: gameCount.size,
+    }),
+  );
+  results.sort((a, b) => b.totalPlayers - a.totalPlayers);
+
+  return results.slice(0, limit);
+}
+
+/** Get available history range keys and labels for the UI range toggle. */
+export function getHistoryRanges(): Readonly<{
+  key: string;
+  label: string;
+  hours: number;
+}[]> {
+  return HISTORY_RANGES;
+}
+
+/** Format a HistoryRangeKey label for display. */
+export function formatRangeLabel(key: string): string {
+  return HISTORY_RANGES.find((r) => r.key === key)?.label ?? key;
+}
+
 function aggregateGenrePasses(
   rows: Pick<GameStatRow, "universe_id" | "genre_l1" | "current_player_count" | "scraped_at">[],
 ): GenreTrendPoint[] {
