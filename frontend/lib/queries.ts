@@ -720,34 +720,46 @@ export interface GameGrowth {
   growth_rate: number | null; // signed % change, null when first_players === 0
 }
 
-/** Growth result for one genre across all chart categories. */
-export interface GenreGrowth {
+/** Matched-cohort growth for one genre across all tracked chart categories. */
+export interface GenreMarketGrowth {
   genre_l1: string;
-  first_players: number;
-  last_players: number;
-  total_delta: number; // signed player delta across all deduped games in this genre
-  game_count: number;  // unique deduped games contributing
-  avg_growth_rate: number | null; // signed % average across deduped games
-  growth_rate: number | null; // signed % change in total players, null when first_players === 0
+  baseline_players: number;
+  current_players: number;
+  player_delta: number;
+  growth_rate: number | null;
+  market_growth_rate: number | null;
+  percentage_point_difference: number | null;
+  relative_growth_rate: number | null;
+  game_count: number;
 }
 
-/** Alias for GenreGrowth — kept for backward compatibility. */
-export type GenreGrowthPoint = GenreGrowth;
+/** Growth across games observed at two distinct times in the selected window. */
+export interface TrackedMarketGrowth {
+  baseline_players: number;
+  current_players: number;
+  player_delta: number;
+  growth_rate: number | null;
+  game_count: number;
+}
 
 /**
  * Compute per-game growth across all chart categories within a UTC window.
- * For each game (deduped by universe_id) that appears in at least one category,
- * find the earliest and latest snapshots in the window per category and compute
- * the delta. Games appearing in multiple categories are deduplicated — each
- * game counted once, using the category where its delta magnitude is greatest.
+ * For each universe, compare its earliest and latest observations in the window.
+ * When a game appears in multiple categories at the same timestamp, keep the
+ * highest player count (then a stable category tie-break) so it counts once.
  *
- * Returns top N growers and losers, and per-genre aggregates.
+ * Returns top N growers and losers plus matched-cohort genre and market growth.
  */
 export async function getGameGrowth(
   fromUtc: string,
   toUtc: string,
   limit = 20,
-): Promise<{ growers: GameGrowth[]; losers: GameGrowth[]; byGenre: GenreGrowth[] }> {
+): Promise<{
+  growers: GameGrowth[];
+  losers: GameGrowth[];
+  market: TrackedMarketGrowth;
+  byGenre: GenreMarketGrowth[];
+}> {
   // 1. Fetch every row in the window, paginated.
   const allRows: GameStatRow[] = [];
   let page = 0;
@@ -770,9 +782,8 @@ export async function getGameGrowth(
     page += 1;
   }
 
-  // 2. Per-game dedupe: keep only the snapshot pair (first/last) with the
-  //    greatest absolute delta magnitude across categories.
-  //    key = universe_id → { first, last, category, ... }
+  // 2. Per-game endpoint dedupe. The map holds one first/last observation pair
+  //    for each universe_id, regardless of how many chart categories contain it.
   const gameMap = new Map<number, {
     firstPlayers: number;
     lastPlayers: number;
@@ -781,6 +792,8 @@ export async function getGameGrowth(
     lastScraped: string;
     game_name: string;
     genre_l1: string | null;
+    firstGenre: string | null;
+    firstCategory: string;
   }>();
 
   for (const row of allRows) {
@@ -796,14 +809,30 @@ export async function getGameGrowth(
         lastScraped: row.scraped_at,
         game_name: row.game_name,
         genre_l1: row.genre_l1,
+        firstGenre: row.genre_l1,
+        firstCategory: row.chart_category,
       });
     } else {
       // Compare this row against the stored first/last and update if needed.
-      if (row.scraped_at < entry.firstScraped) {
+      if (
+        row.scraped_at < entry.firstScraped ||
+        (row.scraped_at === entry.firstScraped &&
+          (row.current_player_count > entry.firstPlayers ||
+            (row.current_player_count === entry.firstPlayers &&
+              row.chart_category.localeCompare(entry.firstCategory) < 0)))
+      ) {
         entry.firstPlayers = row.current_player_count;
         entry.firstScraped = row.scraped_at;
+        entry.firstGenre = row.genre_l1;
+        entry.firstCategory = row.chart_category;
       }
-      if (row.scraped_at > entry.lastScraped) {
+      if (
+        row.scraped_at > entry.lastScraped ||
+        (row.scraped_at === entry.lastScraped &&
+          (row.current_player_count > entry.lastPlayers ||
+            (row.current_player_count === entry.lastPlayers &&
+              row.chart_category.localeCompare(entry.category) < 0)))
+      ) {
         entry.lastPlayers = row.current_player_count;
         entry.lastScraped = row.scraped_at;
         entry.category = row.chart_category; // last category seen = the one with widest window
@@ -821,6 +850,10 @@ export async function getGameGrowth(
     genre_l1: string | null;
     player_delta: number;
     growth_rate: number | null;
+    first_players: number;
+    last_players: number;
+    first_scraped_at: string;
+    last_scraped_at: string;
   };
   const scored: ScoredGame[] = [];
   for (const [uid, entry] of gameMap) {
@@ -833,6 +866,10 @@ export async function getGameGrowth(
       genre_l1: entry.genre_l1,
       player_delta: delta,
       growth_rate: growthRate,
+      first_players: entry.firstPlayers,
+      last_players: entry.lastPlayers,
+      first_scraped_at: entry.firstScraped,
+      last_scraped_at: entry.lastScraped,
     });
   }
 
@@ -865,48 +902,66 @@ export async function getGameGrowth(
       growth_rate: g.growth_rate,
     }));
 
-  // 5. Per-genre aggregation (deduped games only).
-  const genreMap = new Map<string, {
-    firstPlayers: number;
-    lastPlayers: number;
-    totalDelta: number;
-    gameCount: number;
-  }>();
-  for (const g of scored) {
-    const genre = g.genre_l1 || "Uncategorized";
-    const game = gameMap.get(g.universe_id)!;
-    const cur = genreMap.get(genre) || {
-      firstPlayers: 0,
-      lastPlayers: 0,
-      totalDelta: 0,
-      gameCount: 0,
-    };
-    cur.firstPlayers += game.firstPlayers;
-    cur.lastPlayers += game.lastPlayers;
-    cur.totalDelta += g.player_delta;
+  // Only games observed at distinct times contribute; absent endpoints are
+  // unavailable, not zero-player observations.
+  const matchedGames = scored.filter((game) => game.first_scraped_at < game.last_scraped_at);
+  const marketBaseline = matchedGames.reduce((sum, game) => sum + game.first_players, 0);
+  const marketCurrent = matchedGames.reduce((sum, game) => sum + game.last_players, 0);
+  const marketDelta = marketCurrent - marketBaseline;
+  const marketRate =
+    marketBaseline === 0 ? null : Math.round((marketDelta / marketBaseline) * 1000) / 10;
+  const market: TrackedMarketGrowth = {
+    baseline_players: marketBaseline,
+    current_players: marketCurrent,
+    player_delta: marketDelta,
+    growth_rate: marketRate,
+    game_count: matchedGames.length,
+  };
+
+  // Genre membership is held at the baseline observation for a stable cohort.
+  const genreMap = new Map<string, { baseline: number; current: number; gameCount: number }>();
+  for (const g of matchedGames) {
+    const genre = gameMap.get(g.universe_id)!.firstGenre || "Uncategorized";
+    const cur = genreMap.get(genre) || { baseline: 0, current: 0, gameCount: 0 };
+    cur.baseline += g.first_players;
+    cur.current += g.last_players;
     cur.gameCount += 1;
     genreMap.set(genre, cur);
   }
 
-  const byGenre: GenreGrowth[] = [];
+  const byGenre: GenreMarketGrowth[] = [];
   for (const [genre_l1, stats] of genreMap.entries()) {
-    const avgGrowth = stats.gameCount > 0 ? Math.round((stats.totalDelta / stats.gameCount) * 1000) / 10 : null;
+    const playerDelta = stats.current - stats.baseline;
+    const genreRate =
+      stats.baseline === 0 ? null : (playerDelta / stats.baseline) * 100;
+    const percentagePointDifference =
+      genreRate === null || marketBaseline === 0
+        ? null
+        : Math.round((genreRate - marketDelta / marketBaseline * 100) * 10) / 10;
+    const relativeGrowthRate =
+      stats.baseline === 0 || marketBaseline === 0 || marketCurrent === 0
+        ? null
+        : Math.round(
+            ((stats.current / stats.baseline) / (marketCurrent / marketBaseline) - 1) *
+              1000,
+          ) / 10;
     byGenre.push({
       genre_l1,
-      first_players: stats.firstPlayers,
-      last_players: stats.lastPlayers,
-      total_delta: stats.totalDelta,
+      baseline_players: stats.baseline,
+      current_players: stats.current,
+      player_delta: playerDelta,
+      growth_rate:
+        genreRate === null ? null : Math.round(genreRate * 10) / 10,
+      market_growth_rate: marketRate,
+      percentage_point_difference: percentagePointDifference,
+      relative_growth_rate: relativeGrowthRate,
       game_count: stats.gameCount,
-      avg_growth_rate: avgGrowth,
-      growth_rate: stats.firstPlayers === 0
-        ? null
-        : Math.round((stats.totalDelta / stats.firstPlayers) * 1000) / 10,
     });
   }
 
-  byGenre.sort((a, b) => b.total_delta - a.total_delta);
+  byGenre.sort((a, b) => b.player_delta - a.player_delta);
 
-  return { growers, losers, byGenre };
+  return { growers, losers, market, byGenre };
 }
 
 // Helper maps populated after the growth read (lazy, only used for mock).

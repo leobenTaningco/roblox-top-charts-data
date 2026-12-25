@@ -142,22 +142,46 @@ describe("getGenreStats — hypothetical data", () => {
     }));
     expect(result.byGenre).toContainEqual(expect.objectContaining({
       genre_l1: "Action",
-      first_players: 30,
-      last_players: 30,
-      total_delta: 0,
+      baseline_players: 30,
+      current_players: 30,
+      player_delta: 0,
       growth_rate: 0,
+      market_growth_rate: 16.7,
+      percentage_point_difference: -16.7,
+      relative_growth_rate: -14.3,
     }));
     expect(result.byGenre).toContainEqual(expect.objectContaining({
       genre_l1: "New genre",
-      first_players: 0,
-      last_players: 5,
-      total_delta: 5,
+      baseline_players: 0,
+      current_players: 5,
+      player_delta: 5,
       growth_rate: null,
+      market_growth_rate: 16.7,
+      percentage_point_difference: null,
+      relative_growth_rate: null,
     }));
+    expect(result.market).toEqual({
+      baseline_players: 30,
+      current_players: 35,
+      player_delta: 5,
+      growth_rate: 16.7,
+      game_count: 4,
+    });
   });
 
   it("returns empty growth datasets when no snapshots exist", async () => {
     const result = await getGameGrowth("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z");
-    expect(result).toEqual({ growers: [], losers: [], byGenre: [] });
+    expect(result).toEqual({
+      growers: [],
+      losers: [],
+      byGenre: [],
+      market: {
+        baseline_players: 0,
+        current_players: 0,
+        player_delta: 0,
+        growth_rate: null,
+        game_count: 0,
+      },
+    });
   });
 });
