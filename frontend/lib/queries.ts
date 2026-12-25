@@ -210,7 +210,7 @@ export async function fetchGameStatsPage(
  * back one cadence, so it always covers the freshest snapshots — a snapped,
  * epoch-aligned end could lag the latest data by a whole cadence on "3d" or wider.
  */
-export function resolveHistoryRange(range: HistoryRangeKey): { fromUtc: string; toUtc: string } {
+export function resolveHistoryRange(range: HistoryRangeKey | string): { fromUtc: string; toUtc: string } {
   const hours = HISTORY_RANGES.find((r) => r.key === range)?.hours ?? 72;
   const end = Date.now();
   return {
@@ -311,6 +311,9 @@ export async function getGameHistory(
  * totals ~4x). Passes where a category is missing still aggregate — a partial
  * pass is real data, and one series must not silence the others.
  *
+ * When `category` is given, rows are scoped to that chart category and the
+ * per-pass dedup becomes a no-op (one row per game per pass already).
+ *
  * Reads every row in the window via pagination (the monthly window is ~30k
  * rows, past a single response's limit) and aggregates in TypeScript.
  */
@@ -318,16 +321,21 @@ export async function getGenreTrend(
   fromUtc: string,
   toUtc: string,
   pageSize = 5000,
+  category?: ChartCategory,
 ): Promise<GenreTrendPoint[]> {
   const points: GenreTrendPoint[] = [];
   let page = 0;
 
   while (true) {
-    const { data, error } = await supabase
+    // Optional category scope: a chart page's timeline covers that chart's
+    // games only. Omitted = all categories (per-pass dedup still applies).
+    let request = supabase
       .from("game_stats")
       .select("universe_id, genre_l1, current_player_count, scraped_at")
       .gte("scraped_at", fromUtc)
-      .lt("scraped_at", toUtc)
+      .lt("scraped_at", toUtc);
+    if (category) request = request.eq("chart_category", category);
+    const { data, error } = await request
       .order("scraped_at", { ascending: true })
       .range(page * pageSize, page * pageSize + pageSize - 1);
 
@@ -370,24 +378,23 @@ export async function getGenreStats(
 ): Promise<{ genre: string; totalPlayers: number; gameCount: number }[]> {
   const points = await getGenreTrend(fromUtc, toUtc);
 
-  // Group points by genre, summing total_players and counting games per pass.
-  const genreMap = new Map<string, { totalPlayers: number; gameCount: Set<string> }>();
+  // Group points by genre, summing total_players and game_count per pass.
+  // Each point already contains game_count for that pass/genre combination.
+  const genreMap = new Map<string, { totalPlayers: number; totalGameCount: number }>();
   for (const p of points) {
     const genre = p.genre_l1 || "Uncategorized";
-    const cur = genreMap.get(genre) || { totalPlayers: 0, gameCount: new Set() };
+    const cur = genreMap.get(genre) || { totalPlayers: 0, totalGameCount: 0 };
     cur.totalPlayers += p.total_players;
-    cur.gameCount.add(p.scraped_at);
+    cur.totalGameCount += p.game_count;
     genreMap.set(genre, cur);
   }
 
   // Convert to array and sort by total players desc.
-  const results = Array.from(genreMap.entries()).map(
-    ([genre, { totalPlayers, gameCount }]) => ({
-      genre,
-      totalPlayers,
-      gameCount: gameCount.size,
-    }),
-  );
+  const results = Array.from(genreMap.entries()).map(([genre, stats]) => ({
+    genre,
+    totalPlayers: stats.totalPlayers,
+    gameCount: stats.totalGameCount,
+  }));
   results.sort((a, b) => b.totalPlayers - a.totalPlayers);
 
   return results.slice(0, limit);
@@ -402,9 +409,13 @@ export function getHistoryRanges(): Readonly<{
   return HISTORY_RANGES;
 }
 
-/** Format a HistoryRangeKey label for display. */
+/** Format a history range key label for display. Supports both HistoryRangeKey and GenreRangeKey. */
 export function formatRangeLabel(key: string): string {
-  return HISTORY_RANGES.find((r) => r.key === key)?.label ?? key;
+  // Check HISTORY_RANGES first (includes 3h), then GENRE_RANGES (excludes 3h)
+  return (
+    HISTORY_RANGES.find((r) => r.key === key)?.label ??
+    key
+  );
 }
 
 function aggregateGenrePasses(
