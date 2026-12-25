@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
-  CHART_CATEGORIES,
   CATEGORY_LABELS,
   type CategorySnapshot,
   type ChartCategory,
@@ -26,22 +25,6 @@ import { GameEnrichmentSummary } from "@/components/GameEnrichmentSummary";
 export default function ChartCategoryPage() {
   const params = useParams();
   const category = typeof params.category === "string" ? params.category : "";
-  const isValid = (CHART_CATEGORIES as readonly string[]).includes(category);
-
-  if (!isValid) {
-    return (
-      <div className="mx-auto max-w-[1400px] px-6 py-8">
-        <p className="text-data-lg font-medium text-loss">Unknown chart.</p>
-        <p className="mt-1 text-data text-ink-soft">
-          &ldquo;{category}&rdquo; is not one of the archived chart categories.
-        </p>
-        <Link href="/" className="mt-2 inline-block text-data text-accent underline">
-          ← Back to overview
-        </Link>
-      </div>
-    );
-  }
-
   const cat = category as ChartCategory;
   return <ChartCategoryView key={cat} category={cat} />;
 }
@@ -131,11 +114,7 @@ function ChartCategoryView({ category }: { category: ChartCategory }) {
               No {CATEGORY_LABELS[category]} data yet.
             </p>
             <p className="mt-1 text-data text-ink-soft">
-              This category has no snapshots in the archive. Check{" "}
-              <Link href="/data" className="text-accent underline">
-                Data coverage
-              </Link>
-              .
+              This category has no snapshots in the archive.
             </p>
           </div>
         ) : (
