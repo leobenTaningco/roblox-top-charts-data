@@ -236,6 +236,30 @@ export interface GenreTrendPoint {
   game_count: number;
 }
 
+export interface GenreCombinationTrendPoint {
+  scraped_at: string;
+  genre_l1: string;
+  genre_l2: string;
+  total_players: number;
+  game_count: number;
+}
+
+export interface GenreRankingEntry {
+  key: string;
+  genre_l1: string;
+  genre_l2: string | null;
+  total_players: number;
+  game_count: number;
+  rank: number;
+}
+
+export interface GenreRankingComparison {
+  currentAt: string;
+  previousAt: string | null;
+  genres: { current: GenreRankingEntry[]; previous: GenreRankingEntry[] };
+  combinations: { current: GenreRankingEntry[]; previous: GenreRankingEntry[] };
+}
+
 /** Aggregate total players and like ratio per genre_l1 from the latest category snapshots. */
 export async function getGenreAggregations(): Promise<GenreStat[]> {
   // Get latest snapshots for all categories. Each category is fetched
@@ -365,6 +389,190 @@ export async function getGenreTrend(
   return [...merged.values()].sort(
     (a, b) => a.scraped_at.localeCompare(b.scraped_at) || a.genre_l1.localeCompare(b.genre_l1),
   );
+}
+
+/** Genre-combination popularity per scrape pass, deduplicated across categories. */
+export async function getGenreCombinationTrend(
+  fromUtc: string,
+  toUtc: string,
+  pageSize = 5000,
+): Promise<GenreCombinationTrendPoint[]> {
+  type TrendRow = Pick<
+    GameStatRow,
+    "universe_id" | "genre_l1" | "current_player_count" | "scraped_at"
+  >;
+  const allRows: TrendRow[] = [];
+  let page = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from("game_stats")
+      .select("universe_id, genre_l1, current_player_count, scraped_at")
+      .gte("scraped_at", fromUtc)
+      .lt("scraped_at", toUtc)
+      .order("scraped_at", { ascending: true })
+      .range(page * pageSize, page * pageSize + pageSize - 1);
+
+    if (error) throw error;
+    const rows = (data ?? []) as TrendRow[];
+    if (rows.length === 0) break;
+    allRows.push(...rows);
+    if (rows.length < pageSize) break;
+    page += 1;
+  }
+
+  const enrichment = await fetchGenreLabels(allRows.map((row) => row.universe_id));
+  const seenGames = new Set<string>();
+  const grouped = new Map<string, GenreCombinationTrendPoint>();
+  for (const row of allRows) {
+    const passGameKey = `${row.scraped_at}\u0000${row.universe_id}`;
+    if (seenGames.has(passGameKey)) continue;
+    seenGames.add(passGameKey);
+
+    const labels = enrichment.get(row.universe_id);
+    const genre_l1 = row.genre_l1 || labels?.genre_l1 || "Uncategorized";
+    const genre_l2 = labels?.genre_l2?.trim();
+    if (!genre_l2) continue;
+
+    const key = JSON.stringify([row.scraped_at, genre_l1, genre_l2]);
+    const point = grouped.get(key) ?? {
+      scraped_at: row.scraped_at,
+      genre_l1,
+      genre_l2,
+      total_players: 0,
+      game_count: 0,
+    };
+    point.total_players += row.current_player_count;
+    point.game_count += 1;
+    grouped.set(key, point);
+  }
+
+  return [...grouped.values()].sort(
+    (a, b) =>
+      a.scraped_at.localeCompare(b.scraped_at) ||
+      a.genre_l1.localeCompare(b.genre_l1) ||
+      a.genre_l2.localeCompare(b.genre_l2),
+  );
+}
+
+/** Current genre rankings and their closest archived comparison from a week earlier. */
+export async function getGenreRankingComparison(): Promise<GenreRankingComparison | null> {
+  const latest = await getLatestSnapshots();
+  const categories = Object.entries(latest);
+  if (categories.length === 0) {
+    return null;
+  }
+
+  const currentAt = categories.reduce(
+    (max, [, info]) => (info.scraped_at > max ? info.scraped_at : max),
+    "",
+  );
+  const cutoff = new Date(Date.parse(currentAt) - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const snapshots = await Promise.all(
+    categories.map(async ([category, info]) => {
+      const currentRows = await fetchSnapshotRows(category, info.scraped_at);
+      const { data, error } = await supabase
+        .from("game_stats")
+        .select("scraped_at")
+        .eq("chart_category", category)
+        .lte("scraped_at", cutoff)
+        .order("scraped_at", { ascending: false })
+        .limit(1);
+      if (error) throw error;
+      const previousAt = (data?.[0] as { scraped_at: string } | undefined)?.scraped_at ?? null;
+      const previousRows = previousAt
+        ? await fetchSnapshotRows(category, previousAt)
+        : [];
+      return { currentRows, previousRows, previousAt };
+    }),
+  );
+
+  const currentRows = snapshots.flatMap((snapshot) => snapshot.currentRows);
+  const previousRows = snapshots.flatMap((snapshot) => snapshot.previousRows);
+  const previousAt = snapshots.reduce<string | null>(
+    (max, snapshot) =>
+      snapshot.previousAt && (!max || snapshot.previousAt > max) ? snapshot.previousAt : max,
+    null,
+  );
+  const enrichment = await fetchGenreLabels([
+    ...currentRows.map((row) => row.universe_id),
+    ...previousRows.map((row) => row.universe_id),
+  ]);
+
+  return {
+    currentAt,
+    previousAt,
+    genres: {
+      current: aggregateGenreRankings(currentRows, enrichment, false),
+      previous: aggregateGenreRankings(previousRows, enrichment, false),
+    },
+    combinations: {
+      current: aggregateGenreRankings(currentRows, enrichment, true),
+      previous: aggregateGenreRankings(previousRows, enrichment, true),
+    },
+  };
+}
+
+async function fetchGenreLabels(
+  universeIds: number[],
+): Promise<Map<number, Pick<GameEnrichment, "genre_l1" | "genre_l2">>> {
+  const uniqueIds = [...new Set(universeIds)];
+  const labels = new Map<number, Pick<GameEnrichment, "genre_l1" | "genre_l2">>();
+
+  for (let offset = 0; offset < uniqueIds.length; offset += 500) {
+    const { data, error } = await supabase
+      .from("game_enrichment")
+      .select("universe_id, genre_l1, genre_l2")
+      .in("universe_id", uniqueIds.slice(offset, offset + 500));
+    if (error) throw error;
+    for (const row of (data ?? []) as Pick<
+      GameEnrichment,
+      "universe_id" | "genre_l1" | "genre_l2"
+    >[]) {
+      labels.set(row.universe_id, row);
+    }
+  }
+  return labels;
+}
+
+function aggregateGenreRankings(
+  rows: GameStatRow[],
+  enrichment: Map<number, Pick<GameEnrichment, "genre_l1" | "genre_l2">>,
+  combinationsOnly: boolean,
+): GenreRankingEntry[] {
+  const latestByGame = new Map<number, GameStatRow>();
+  for (const row of rows) {
+    const current = latestByGame.get(row.universe_id);
+    if (!current || row.scraped_at > current.scraped_at) {
+      latestByGame.set(row.universe_id, row);
+    }
+  }
+
+  const grouped = new Map<
+    string,
+    Omit<GenreRankingEntry, "rank">
+  >();
+  for (const row of latestByGame.values()) {
+    const labels = enrichment.get(row.universe_id);
+    const genre_l1 = row.genre_l1 || labels?.genre_l1 || "Uncategorized";
+    const genre_l2 = labels?.genre_l2?.trim() || null;
+    if (combinationsOnly && !genre_l2) continue;
+    const key = combinationsOnly ? JSON.stringify([genre_l1, genre_l2]) : genre_l1;
+    const current = grouped.get(key) ?? {
+      key,
+      genre_l1,
+      genre_l2: combinationsOnly ? genre_l2 : null,
+      total_players: 0,
+      game_count: 0,
+    };
+    current.total_players += row.current_player_count;
+    current.game_count += 1;
+    grouped.set(key, current);
+  }
+
+  return [...grouped.values()]
+    .sort((a, b) => b.total_players - a.total_players || a.key.localeCompare(b.key))
+    .map((entry, index) => ({ ...entry, rank: index + 1 }));
 }
 
 /** Aggregate total players and game count per genre_l1 within a UTC window.

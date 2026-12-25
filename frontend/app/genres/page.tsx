@@ -6,6 +6,7 @@ import {
   GENRE_RANGES,
   type GenreRangeKey,
 } from "@/components/GenreEndpointCharts";
+import { GenreInsights } from "@/components/GenreInsights";
 import { formatRangeLabel } from "@/lib/queries";
 
 export default function GenresPage() {
@@ -54,6 +55,7 @@ export default function GenresPage() {
       </div>
 
       <GenreEndpointCharts range={range} />
+      <GenreInsights range={range} />
     </div>
   );
 }
