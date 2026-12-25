@@ -19,6 +19,7 @@ import {
   type GenreRankingComparison,
   type GenreRankingEntry,
 } from "@/lib/queries";
+import { GenreConcentrationChart } from "@/components/GenreConcentrationChart";
 import {
   formatCompact,
   formatCount,
@@ -142,6 +143,8 @@ export function GenreInsights({ range }: { range: GenreRangeKey }) {
 
   return (
     <div className="mt-8 space-y-6">
+      <GenreConcentrationChart />
+
       <section
         aria-labelledby="genre-combination-trend-heading"
         className="border border-hairline border-rule-strong bg-paper p-4"

@@ -292,6 +292,15 @@ export interface GenreTrendPoint {
   game_count: number;
 }
 
+/** One genre's tracked-sample HHI at an exact scrape pass. */
+export interface GenreConcentrationPoint {
+  scraped_at: string;
+  genre_l1: string;
+  hhi: number | null;
+  total_players: number;
+  game_count: number;
+}
+
 export interface GenreCombinationTrendPoint {
   scraped_at: string;
   genre_l1: string;
@@ -445,6 +454,87 @@ export async function getGenreTrend(
   return [...merged.values()].sort(
     (a, b) => a.scraped_at.localeCompare(b.scraped_at) || a.genre_l1.localeCompare(b.genre_l1),
   );
+}
+
+/**
+ * Tracked-sample market concentration by genre and scrape pass. Games repeated
+ * across chart categories count once per exact timestamp. HHI uses the standard
+ * 0–10,000 scale; a genre with no tracked players has no defined HHI.
+ */
+export async function getGenreConcentrationTrend(
+  fromUtc: string,
+  toUtc: string,
+  pageSize = 5000,
+): Promise<GenreConcentrationPoint[]> {
+  type TrendRow = Pick<
+    GameStatRow,
+    "universe_id" | "chart_category" | "genre_l1" | "current_player_count" | "scraped_at"
+  >;
+  const allRows: TrendRow[] = [];
+  let page = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from("game_stats")
+      .select("universe_id, chart_category, genre_l1, current_player_count, scraped_at")
+      .gte("scraped_at", fromUtc)
+      .lt("scraped_at", toUtc)
+      .order("scraped_at", { ascending: true })
+      .order("chart_category", { ascending: true })
+      .order("universe_id", { ascending: true })
+      .range(page * pageSize, page * pageSize + pageSize - 1);
+
+    if (error) throw error;
+    const rows = (data ?? []) as TrendRow[];
+    if (rows.length === 0) break;
+    allRows.push(...rows);
+    if (rows.length < pageSize) break;
+    page += 1;
+  }
+
+  const seenGames = new Set<string>();
+  const grouped = new Map<
+    string,
+    {
+      scraped_at: string;
+      genre_l1: string;
+      total_players: number;
+      squared_players: number;
+      game_count: number;
+    }
+  >();
+
+  for (const row of allRows) {
+    const gameKey = `${row.scraped_at}\u0000${row.universe_id}`;
+    if (seenGames.has(gameKey)) continue;
+    seenGames.add(gameKey);
+
+    const genre_l1 = row.genre_l1?.trim() || "Uncategorized";
+    const groupKey = JSON.stringify([row.scraped_at, genre_l1]);
+    const point = grouped.get(groupKey) ?? {
+      scraped_at: row.scraped_at,
+      genre_l1,
+      total_players: 0,
+      squared_players: 0,
+      game_count: 0,
+    };
+    point.total_players += row.current_player_count;
+    point.squared_players += row.current_player_count ** 2;
+    point.game_count += 1;
+    grouped.set(groupKey, point);
+  }
+
+  return [...grouped.values()]
+    .map(({ scraped_at, genre_l1, total_players, squared_players, game_count }) => ({
+      scraped_at,
+      genre_l1,
+      hhi: total_players > 0 ? (squared_players / total_players ** 2) * 10_000 : null,
+      total_players,
+      game_count,
+    }))
+    .sort(
+      (a, b) => a.scraped_at.localeCompare(b.scraped_at) || a.genre_l1.localeCompare(b.genre_l1),
+    );
 }
 
 /** Genre-combination popularity per scrape pass, deduplicated across categories. */
