@@ -17,8 +17,9 @@ import {
   Bar,
 } from "recharts";
 import { resolveHistoryRange, getGenreTrend, formatRangeLabel, type GenreTrendPoint } from "@/lib/queries";
-import { formatCompact, formatCount, formatGenreAxisDate, formatUtc } from "@/lib/format";
+import { formatCompact, formatCount, formatGenreAxisDate, formatUtc, truncateLabel } from "@/lib/format";
 import { tokens, GENRE_HUES } from "@/lib/tokens";
+import { ChartCategoryTick } from "@/components/ChartCategoryTick";
 
 const CHART_HEIGHT = 300;
 const MAX_SERIES = 6; // validated palette slots; tail folds into "Other"
@@ -175,6 +176,26 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
     );
   }
 
+  function GenreBarTooltip({
+    active,
+    payload,
+  }: {
+    active?: boolean;
+    payload?: { payload: BarDatum }[];
+  }) {
+    const datum = payload?.[0]?.payload;
+    if (!active || !datum) return null;
+    return (
+      <div className="border-hairline border-rule-strong bg-ground px-2.5 py-1.5 font-mono text-data shadow">
+        <div className="text-ink-soft">{datum.genre}</div>
+        <div className="mt-0.5 font-semibold tabular-nums text-ink">
+          {formatCount(datum.totalPlayers)}{" "}
+          <span className="font-normal text-ink-faint">players · {formatCount(datum.gameCount)} observations</span>
+        </div>
+      </div>
+    );
+  }
+
   // Loading state
   if (loading) {
     return (
@@ -240,7 +261,12 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
                 tickLine={false}
               />
               <RechartsTooltip content={<TrendTooltip />} />
-              <Legend verticalAlign="top" align="right" height={36} />
+              <Legend
+                verticalAlign="top"
+                align="right"
+                height={36}
+                formatter={(value: string) => <span title={value}>{truncateLabel(value, 16)}</span>}
+              />
               {series.map((s) => (
                 <Line
                   key={s.key}
@@ -304,7 +330,12 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
                 tickLine={false}
               />
               <RechartsTooltip content={<TrendTooltip />} />
-              <Legend verticalAlign="top" align="right" height={36} />
+              <Legend
+                verticalAlign="top"
+                align="right"
+                height={36}
+                formatter={(value: string) => <span title={value}>{truncateLabel(value, 16)}</span>}
+              />
               {series.map((s) => (
                 <Area
                   key={s.key}
@@ -353,7 +384,7 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
                   type="category"
                   width={140}
                   stroke={tokens.colors.ruleStrong}
-                  tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
+                  tick={<ChartCategoryTick maxLength={20} />}
                   tickLine={false}
                 />
                 <XAxis
@@ -363,9 +394,7 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
                   tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
                   tickLine={false}
                 />
-                <RechartsTooltip
-                  formatter={(value: number) => [`${formatCount(value)} players`, "Total players"]}
-                />
+                <RechartsTooltip content={<GenreBarTooltip />} cursor={{ fill: tokens.colors.paperDeep }} />
                 <Bar
                   dataKey="totalPlayers"
                   barSize={20}
@@ -407,7 +436,7 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
                         i < 3 ? "bg-paper-deep" : ""
                       }`}
                     >
-                      <td className="px-4 py-2 font-medium text-accent">{g.genre}</td>
+                      <td title={g.genre} className="px-4 py-2 font-medium text-accent">{g.genre}</td>
                       <td className="px-4 py-2 text-right tabular-nums text-ink">
                         {formatCount(g.totalPlayers)}
                       </td>

@@ -64,6 +64,7 @@ export function MoversTable({
           resolution.
         </p>
       ) : (
+        <div className="overflow-x-auto">
         <table className="w-full border-collapse text-data-lg">
           <thead>
             <tr className="border-b-hairline border-rule-strong text-left text-data uppercase tracking-wide text-ink-faint">
@@ -87,7 +88,8 @@ export function MoversTable({
                   <div>
                     <Link
                       href={`/games/${row.universe_id}`}
-                      className="text-ink no-underline hover:text-accent hover:underline"
+                      className="block max-w-[28rem] truncate text-ink no-underline hover:text-accent hover:underline"
+                      title={row.game_name}
                     >
                       {row.game_name}
                     </Link>
@@ -108,6 +110,7 @@ export function MoversTable({
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </section>
   );
