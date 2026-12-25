@@ -5,7 +5,7 @@ import { HISTORY_RANGES, type HistoryRangeKey } from "@/lib/types";
 import { resolveHistoryRange } from "@/lib/queries";
 import { getGameGrowth, type GameGrowth, type GenreGrowth } from "@/lib/queries";
 import { GameGrowthChartContainer } from "@/components/GameGrowthChart";
-import { GenreGrowthChartContainer, type GenreGrowthPoint } from "@/components/GenreGrowthChart";
+import { GenreGrowthChartContainer } from "@/components/GenreGrowthChart";
 
 export default function GrowthPage() {
   const [range, setRange] = useState<HistoryRangeKey>("3d");
@@ -24,32 +24,34 @@ export default function GrowthPage() {
   };
 
   useEffect(() => {
+    let isCurrentRequest = true;
+
     const fetchGrowth = async () => {
       try {
         setIsLoading(true);
         setError(null);
         const { fromUtc, toUtc } = resolveHistoryRange(range);
         const { growers: g, losers: l, byGenre } = await getGameGrowth(fromUtc, toUtc, 15);
+        if (!isCurrentRequest) return;
         setGrowers(g);
         setLosers(l);
         setByGenre(byGenre);
       } catch (e) {
-        setError((e as Error).message ?? "Unknown error");
+        if (isCurrentRequest) {
+          setError((e as Error).message ?? "Unknown error");
+        }
       } finally {
-        setIsLoading(false);
+        if (isCurrentRequest) {
+          setIsLoading(false);
+        }
       }
     };
 
     fetchGrowth();
+    return () => {
+      isCurrentRequest = false;
+    };
   }, [range]);
-
-  if (isLoading) {
-    return (
-      <div className="min-h-64 p-8 text-ink-faint">
-        <p>Loading growth data…</p>
-      </div>
-    );
-  }
 
   if (error) {
     return (
@@ -76,6 +78,7 @@ export default function GrowthPage() {
             range={range}
             growers={growers}
             losers={losers}
+            isLoading={isLoading}
           />
         </div>
 
@@ -84,6 +87,7 @@ export default function GrowthPage() {
           <GenreGrowthChartContainer
             range={range}
             byGenre={byGenre}
+            isLoading={isLoading}
           />
         </div>
       </div>

@@ -672,9 +672,12 @@ export interface GameGrowth {
 /** Growth result for one genre across all chart categories. */
 export interface GenreGrowth {
   genre_l1: string;
+  first_players: number;
+  last_players: number;
   total_delta: number; // signed player delta across all deduped games in this genre
   game_count: number;  // unique deduped games contributing
   avg_growth_rate: number | null; // signed % average across deduped games
+  growth_rate: number | null; // signed % change in total players, null when first_players === 0
 }
 
 /** Alias for GenreGrowth — kept for backward compatibility. */
@@ -812,10 +815,23 @@ export async function getGameGrowth(
     }));
 
   // 5. Per-genre aggregation (deduped games only).
-  const genreMap = new Map<string, { totalDelta: number; gameCount: number }>();
+  const genreMap = new Map<string, {
+    firstPlayers: number;
+    lastPlayers: number;
+    totalDelta: number;
+    gameCount: number;
+  }>();
   for (const g of scored) {
     const genre = g.genre_l1 || "Uncategorized";
-    const cur = genreMap.get(genre) || { totalDelta: 0, gameCount: 0 };
+    const game = gameMap.get(g.universe_id)!;
+    const cur = genreMap.get(genre) || {
+      firstPlayers: 0,
+      lastPlayers: 0,
+      totalDelta: 0,
+      gameCount: 0,
+    };
+    cur.firstPlayers += game.firstPlayers;
+    cur.lastPlayers += game.lastPlayers;
     cur.totalDelta += g.player_delta;
     cur.gameCount += 1;
     genreMap.set(genre, cur);
@@ -826,9 +842,14 @@ export async function getGameGrowth(
     const avgGrowth = stats.gameCount > 0 ? Math.round((stats.totalDelta / stats.gameCount) * 1000) / 10 : null;
     byGenre.push({
       genre_l1,
+      first_players: stats.firstPlayers,
+      last_players: stats.lastPlayers,
       total_delta: stats.totalDelta,
       game_count: stats.gameCount,
       avg_growth_rate: avgGrowth,
+      growth_rate: stats.firstPlayers === 0
+        ? null
+        : Math.round((stats.totalDelta / stats.firstPlayers) * 1000) / 10,
     });
   }
 
