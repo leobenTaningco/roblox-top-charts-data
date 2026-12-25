@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getGenreStats } from "./queries";
 
+const mockState = vi.hoisted(() => ({
+  rows: [] as Array<Record<string, unknown>>,
+}));
+
 /**
  * Tests for getGenreStats with hypothetical data.
  *
@@ -21,12 +25,12 @@ vi.mock("./supabase", () => ({
             order: () => ({
               limit: () => ({
                 range: (from: number, to: number) => ({
-                  data: [], error: null,
+                  data: mockState.rows, error: null,
                 }),
               }),
               // Also support .range() directly on the query builder
               range: (from: number, to: number) => ({
-                data: [], error: null,
+                data: mockState.rows, error: null,
               }),
             }),
           }),
@@ -39,6 +43,7 @@ vi.mock("./supabase", () => ({
 describe("getGenreStats — hypothetical data", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockState.rows.length = 0;
   });
 
   it("returns fewer genres than limit when data is insufficient for the window", async () => {
@@ -89,5 +94,19 @@ describe("getGenreStats — hypothetical data", () => {
     const result = await getGenreStats("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z", 3);
     expect(Array.isArray(result)).toBe(true);
     expect(result.length).toBeLessThanOrEqual(3);
+  });
+
+  it("sums distinct game counts across passes while deduplicating repeated categories", async () => {
+    mockState.rows.push(
+      { universe_id: 1, genre_l1: "Action", current_player_count: 10, scraped_at: "2026-01-01T00:00:00Z" },
+      { universe_id: 1, genre_l1: "Action", current_player_count: 10, scraped_at: "2026-01-01T00:00:00Z" },
+      { universe_id: 2, genre_l1: "Action", current_player_count: 10, scraped_at: "2026-01-01T00:00:00Z" },
+      { universe_id: 1, genre_l1: "Action", current_player_count: 10, scraped_at: "2026-01-01T01:00:00Z" },
+      { universe_id: 2, genre_l1: "Action", current_player_count: 10, scraped_at: "2026-01-01T01:00:00Z" },
+    );
+
+    const result = await getGenreStats("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z");
+
+    expect(result).toEqual([{ genre: "Action", totalPlayers: 40, gameCount: 4 }]);
   });
 });
