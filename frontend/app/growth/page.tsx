@@ -3,15 +3,27 @@
 import { useEffect, useState } from "react";
 import { HISTORY_RANGES, type HistoryRangeKey } from "@/lib/types";
 import { resolveHistoryRange } from "@/lib/queries";
-import { getGameGrowth, type GameGrowth, type GenreGrowth } from "@/lib/queries";
+import {
+  getGameGrowth,
+  type GameGrowth,
+  type GenreMarketGrowth,
+  type TrackedMarketGrowth,
+} from "@/lib/queries";
 import { GameGrowthChartContainer } from "@/components/GameGrowthChart";
-import { GenreGrowthChartContainer, type GenreGrowthPoint } from "@/components/GenreGrowthChart";
+import { GenreGrowthChartContainer } from "@/components/GenreGrowthChart";
 
 export default function GrowthPage() {
   const [range, setRange] = useState<HistoryRangeKey>("3d");
   const [growers, setGrowers] = useState<GameGrowth[]>([]);
   const [losers, setLosers] = useState<GameGrowth[]>([]);
-  const [byGenre, setByGenre] = useState<GenreGrowth[]>([]);
+  const [byGenre, setByGenre] = useState<GenreMarketGrowth[]>([]);
+  const [marketGrowth, setMarketGrowth] = useState<TrackedMarketGrowth>({
+    baseline_players: 0,
+    current_players: 0,
+    player_delta: 0,
+    growth_rate: null,
+    game_count: 0,
+  });
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,9 +41,10 @@ export default function GrowthPage() {
         setIsLoading(true);
         setError(null);
         const { fromUtc, toUtc } = resolveHistoryRange(range);
-        const { growers: g, losers: l, byGenre } = await getGameGrowth(fromUtc, toUtc, 15);
+        const { growers: g, losers: l, market, byGenre } = await getGameGrowth(fromUtc, toUtc, 15);
         setGrowers(g);
         setLosers(l);
+        setMarketGrowth(market);
         setByGenre(byGenre);
       } catch (e) {
         setError((e as Error).message ?? "Unknown error");
@@ -83,6 +96,7 @@ export default function GrowthPage() {
         <div>
           <GenreGrowthChartContainer
             range={range}
+            market={marketGrowth}
             byGenre={byGenre}
           />
         </div>
