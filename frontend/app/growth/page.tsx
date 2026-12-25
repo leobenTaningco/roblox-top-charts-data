@@ -36,33 +36,35 @@ export default function GrowthPage() {
   };
 
   useEffect(() => {
+    let isCurrentRequest = true;
+
     const fetchGrowth = async () => {
       try {
         setIsLoading(true);
         setError(null);
         const { fromUtc, toUtc } = resolveHistoryRange(range);
         const { growers: g, losers: l, market, byGenre } = await getGameGrowth(fromUtc, toUtc, 15);
+        if (!isCurrentRequest) return;
         setGrowers(g);
         setLosers(l);
         setMarketGrowth(market);
         setByGenre(byGenre);
       } catch (e) {
-        setError((e as Error).message ?? "Unknown error");
+        if (isCurrentRequest) {
+          setError((e as Error).message ?? "Unknown error");
+        }
       } finally {
-        setIsLoading(false);
+        if (isCurrentRequest) {
+          setIsLoading(false);
+        }
       }
     };
 
     fetchGrowth();
+    return () => {
+      isCurrentRequest = false;
+    };
   }, [range]);
-
-  if (isLoading) {
-    return (
-      <div className="min-h-64 p-8 text-ink-faint">
-        <p>Loading growth data…</p>
-      </div>
-    );
-  }
 
   if (error) {
     return (
@@ -89,6 +91,7 @@ export default function GrowthPage() {
             range={range}
             growers={growers}
             losers={losers}
+            isLoading={isLoading}
           />
         </div>
 
@@ -98,6 +101,7 @@ export default function GrowthPage() {
             range={range}
             market={marketGrowth}
             byGenre={byGenre}
+            isLoading={isLoading}
           />
         </div>
       </div>

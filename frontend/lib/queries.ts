@@ -1,5 +1,10 @@
 import { supabase } from "./supabase";
-import { HISTORY_RANGES, type HistoryRangeKey } from "./types";
+import {
+  normalizeGameSearchQuery,
+  rankGameSearchResults,
+  type GameSearchResult,
+} from "./game-search";
+import { CHART_CATEGORIES, HISTORY_RANGES, type HistoryRangeKey } from "./types";
 import type {
   CategorySnapshot,
   ChartCategory,
@@ -40,6 +45,52 @@ export async function getLatestSnapshots(): Promise<Record<string, SnapshotInfo>
     result[category] = { scraped_at: scrapedAt, row_count: counts.get(scrapedAt) ?? 0 };
   }
   return result;
+}
+
+/** Search only the latest snapshot in each chart category, not repeated history rows. */
+export async function searchGames(query: string, limit = 8): Promise<GameSearchResult[]> {
+  const normalizedQuery = normalizeGameSearchQuery(query);
+  if (normalizedQuery.length < 2 || limit <= 0) return [];
+
+  const pattern = `%${normalizedQuery.replace(/[\\%_]/g, "\\$&")}%`;
+  const snapshots = await Promise.all(
+    CHART_CATEGORIES.map(async (category) => {
+      const { data, error } = await supabase
+        .from("game_stats")
+        .select("scraped_at")
+        .eq("chart_category", category)
+        .order("scraped_at", { ascending: false })
+        .limit(1);
+
+      if (error) throw error;
+      return {
+        category,
+        scrapedAt: (data?.[0] as { scraped_at: string } | undefined)?.scraped_at,
+      };
+    }),
+  );
+  const categoryResults = await Promise.all(
+    snapshots
+      .filter(
+        (snapshot): snapshot is { category: (typeof CHART_CATEGORIES)[number]; scrapedAt: string } =>
+          Boolean(snapshot.scrapedAt),
+      )
+      .map(async ({ category, scrapedAt }) => {
+        const { data, error } = await supabase
+          .from("game_stats")
+          .select("universe_id, game_name, current_player_count, scraped_at")
+          .eq("chart_category", category)
+          .eq("scraped_at", scrapedAt)
+          .ilike("game_name", pattern)
+          .order("current_player_count", { ascending: false })
+          .limit(20);
+
+        if (error) throw error;
+        return (data ?? []) as GameSearchResult[];
+      }),
+  );
+
+  return rankGameSearchResults(categoryResults.flat(), normalizedQuery, Math.min(limit, 20));
 }
 
 /** Snapshot timestamps for one category within a window (for range options and stamps). */

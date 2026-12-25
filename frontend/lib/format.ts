@@ -15,6 +15,12 @@ export function formatCompact(value: number): string {
   }).format(value);
 }
 
+/** Shorten long chart labels while keeping their full text available to the caller. */
+export function truncateLabel(value: string, maxLength: number): string {
+  if (value.length <= maxLength) return value;
+  return `${value.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
+}
+
 /** Signed delta: 156040 → "+156,040", -23602 → "−23,602", null → "—". */
 export function formatDelta(value: number | null): string {
   if (value === null) return "—";
