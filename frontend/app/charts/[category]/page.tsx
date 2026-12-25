@@ -6,25 +6,20 @@ import { useParams } from "next/navigation";
 import {
   CHART_CATEGORIES,
   CATEGORY_LABELS,
-  HISTORY_RANGES,
-  DEFAULT_HISTORY_RANGE,
   type CategorySnapshot,
   type ChartCategory,
-  type HistoryRangeKey,
   type RankedGame,
 } from "@/lib/types";
 import { getCategorySnapshot } from "@/lib/queries";
 import { formatCount, formatUtcTime, isStale } from "@/lib/format";
 import { CATEGORY_HUES } from "@/lib/tokens";
-import { GenreTrendChart } from "@/components/GenreTrendChart";
 import { DeltaBadge } from "@/components/DeltaBadge";
 import { GameEnrichmentSummary } from "@/components/GameEnrichmentSummary";
 
 /**
- * One chart category's full page: the genre trend timeline (color-coded by
- * genre_l1, with legend and hover tooltips) above the category's complete
- * snapshot table — every ranked game with players, movement, and enrichment
- * genres. Serves /charts/top-trending, /charts/up-and-coming,
+ * One chart category's full page: a snapshot-to-snapshot entry/exit view
+ * above the category's complete snapshot table. Serves /charts/top-trending,
+ * /charts/up-and-coming,
  * /charts/top-playing-now, and /charts/top-earning; the SiteHeader Charts
  * menu and CategoryPanel "Full chart" links already target these routes.
  */
@@ -32,8 +27,6 @@ export default function ChartCategoryPage() {
   const params = useParams();
   const category = typeof params.category === "string" ? params.category : "";
   const isValid = (CHART_CATEGORIES as readonly string[]).includes(category);
-
-  const [range, setRange] = useState<HistoryRangeKey>(DEFAULT_HISTORY_RANGE);
 
   if (!isValid) {
     return (
@@ -50,18 +43,10 @@ export default function ChartCategoryPage() {
   }
 
   const cat = category as ChartCategory;
-  return <ChartCategoryView key={cat} category={cat} range={range} onRangeChange={setRange} />;
+  return <ChartCategoryView key={cat} category={cat} />;
 }
 
-function ChartCategoryView({
-  category,
-  range,
-  onRangeChange,
-}: {
-  category: ChartCategory;
-  range: HistoryRangeKey;
-  onRangeChange: (r: HistoryRangeKey) => void;
-}) {
+function ChartCategoryView({ category }: { category: ChartCategory }) {
   const [snap, setSnap] = useState<CategorySnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -82,7 +67,6 @@ function ChartCategoryView({
   }, [category]);
 
   const hue = CATEGORY_HUES[category];
-  const rangeLabel = HISTORY_RANGES.find((r) => r.key === range)?.label ?? range;
 
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
@@ -109,36 +93,7 @@ function ChartCategoryView({
         )}
       </header>
 
-      {/* Genre trend timeline for this category's games, scoped by the range toggle. */}
-      <section aria-labelledby="genre-trend-heading" className="mb-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="genre-trend-heading" className="text-sm font-semibold uppercase tracking-wide text-ink">
-            Genre trend
-            <span className="ml-2 font-mono text-data font-normal normal-case text-ink-faint">
-              {rangeLabel}
-            </span>
-          </h2>
-          <div role="radiogroup" aria-label="History range" className="flex gap-1">
-            {HISTORY_RANGES.map((r) => (
-              <button
-                key={r.key}
-                type="button"
-                role="radio"
-                aria-checked={range === r.key}
-                onClick={() => onRangeChange(r.key)}
-                className={`border-hairline px-2.5 py-1 font-mono text-data tabular-nums ${
-                  range === r.key
-                    ? "border-rule-strong bg-paper-deep font-semibold text-ink"
-                    : "border-transparent text-ink-faint hover:text-ink"
-                }`}
-              >
-                {r.key}
-              </button>
-            ))}
-          </div>
-        </div>
-        <GenreTrendChart range={range} category={category} />
-      </section>
+      <ChartMovement snapshot={snap} error={error} />
 
       {/* Full category table: every ranked game with movement and enrichment. */}
       <section aria-labelledby="games-heading">
@@ -187,6 +142,121 @@ function ChartCategoryView({
           <ChartTable games={snap.games} />
         )}
       </section>
+    </div>
+  );
+}
+
+interface MovementGame {
+  universe_id: number;
+  game_name: string;
+  genre_l1: string | null;
+  genre_l2?: string | null;
+  player_count: number;
+}
+
+function ChartMovement({
+  snapshot,
+  error,
+}: {
+  snapshot: CategorySnapshot | null;
+  error: string | null;
+}) {
+  const entered: MovementGame[] = snapshot
+    ? snapshot.games
+        .filter((game) => game.entered)
+        .map((game) => ({
+          universe_id: game.universe_id,
+          game_name: game.game_name,
+          genre_l1: game.enrichment?.genre_l1 ?? game.genre_l1,
+          genre_l2: game.enrichment?.genre_l2,
+          player_count: game.current_player_count,
+        }))
+    : [];
+  const exited: MovementGame[] = snapshot
+    ? snapshot.exited.map((game) => ({
+        universe_id: game.universe_id,
+        game_name: game.game_name,
+        genre_l1: game.genre_l1,
+        player_count: game.last_player_count,
+      }))
+    : [];
+
+  return (
+    <section aria-labelledby="chart-movement-heading" className="mb-6">
+      <header className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="chart-movement-heading" className="text-sm font-semibold uppercase tracking-wide text-ink">
+          Chart movement
+        </h2>
+        <span className="font-mono text-data text-ink-faint">
+          {snapshot?.previousAt
+            ? `Compared with ${formatUtcTime(snapshot.previousAt)} UTC`
+            : "Compared with previous snapshot"}
+        </span>
+      </header>
+
+      {error ? (
+        <p className="bg-paper p-4 text-data text-loss">Couldn&apos;t load chart movement: {error}</p>
+      ) : snapshot === null ? (
+        <p className="bg-paper p-4 text-data text-ink-faint">Loading chart movement…</p>
+      ) : !snapshot.previousAt ? (
+        <p className="bg-paper p-4 text-data text-ink-soft">
+          A second snapshot is needed to show games entering or leaving this chart.
+        </p>
+      ) : (
+        <div className="grid gap-px bg-rule-strong md:grid-cols-2">
+          <MovementColumn title="Newly seen" games={entered} direction="gain" />
+          <MovementColumn title="Left the chart" games={exited} direction="loss" />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function MovementColumn({
+  title,
+  games,
+  direction,
+}: {
+  title: string;
+  games: MovementGame[];
+  direction: "gain" | "loss";
+}) {
+  const colorClass = direction === "gain" ? "text-gain" : "text-loss";
+  return (
+    <div className="min-w-0 bg-paper">
+      <h3 className="flex items-center justify-between border-b-hairline border-rule px-4 py-2 text-data font-semibold uppercase tracking-wide">
+        <span className={colorClass}>{title}</span>
+        <span className={`font-mono tabular-nums ${colorClass}`}>{games.length}</span>
+      </h3>
+      {games.length === 0 ? (
+        <p className="px-4 py-3 text-data text-ink-faint">No games {direction === "gain" ? "entered" : "left"} this snapshot.</p>
+      ) : (
+        <ul className="divide-y divide-rule">
+          {games.map((game) => (
+            <li
+              key={game.universe_id}
+              className="flex items-baseline justify-between gap-3 px-4 py-2 hover:bg-paper-deep"
+            >
+              <div className="min-w-0">
+                <Link
+                  href={`/games/${game.universe_id}`}
+                  className="block truncate text-data-lg text-ink no-underline hover:text-accent hover:underline"
+                  title={game.game_name}
+                >
+                  {game.game_name}
+                </Link>
+                <p className="truncate text-data text-ink-faint">
+                  {game.genre_l1 ?? "Genre unavailable"}
+                  {game.genre_l2 ? ` / ${game.genre_l2}` : ""}
+                </p>
+              </div>
+              <span className="shrink-0 font-mono text-data tabular-nums text-ink-soft">
+                {formatCount(game.player_count)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

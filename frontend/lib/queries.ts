@@ -116,7 +116,12 @@ export async function getCategorySnapshot(category: ChartCategory): Promise<Cate
     }
     for (const before of prev) {
       if (!current.some((r) => r.universe_id === before.universe_id)) {
-        exited.push({ universe_id: before.universe_id, game_name: before.game_name, last_player_count: before.current_player_count });
+        exited.push({
+          universe_id: before.universe_id,
+          game_name: before.game_name,
+          genre_l1: before.genre_l1,
+          last_player_count: before.current_player_count,
+        });
       }
     }
   }
