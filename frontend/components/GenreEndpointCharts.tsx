@@ -17,7 +17,7 @@ import {
   Bar,
 } from "recharts";
 import { resolveHistoryRange, getGenreTrend, formatRangeLabel, type GenreTrendPoint } from "@/lib/queries";
-import { formatCompact, formatCount, formatUtc } from "@/lib/format";
+import { formatCompact, formatCount, formatGenreAxisDate, formatUtc } from "@/lib/format";
 import { tokens, GENRE_HUES } from "@/lib/tokens";
 
 const CHART_HEIGHT = 300;
@@ -50,14 +50,6 @@ export const GENRE_RANGES = [
 ] as const;
 
 export type GenreRangeKey = (typeof GENRE_RANGES)[number]["key"];
-
-function formatAxisDate(v: number): string {
-  const d = new Date(v);
-  const month = d.toLocaleString("en-US", { month: "short", timeZone: "UTC" });
-  const day = d.getUTCDate();
-  const hh = String(d.getUTCHours()).padStart(2, "0");
-  return `${month} ${day} ${hh}:00`;
-}
 
 /**
  * Genre endpoint charts: multi line, stacked area, and horizontal bar.
@@ -233,7 +225,9 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
                 type="number"
                 scale="time"
                 domain={["dataMin", "dataMax"]}
-                tickFormatter={formatAxisDate}
+                tickFormatter={(value: number) => formatGenreAxisDate(value, range)}
+                tickCount={range === "3d" ? 7 : range === "1w" ? 7 : 5}
+                minTickGap={24}
                 stroke={tokens.colors.ruleStrong}
                 tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
                 tickLine={false}
@@ -295,7 +289,9 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
                 type="number"
                 scale="time"
                 domain={["dataMin", "dataMax"]}
-                tickFormatter={formatAxisDate}
+                tickFormatter={(value: number) => formatGenreAxisDate(value, range)}
+                tickCount={range === "3d" ? 7 : range === "1w" ? 7 : 5}
+                minTickGap={24}
                 stroke={tokens.colors.ruleStrong}
                 tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
                 tickLine={false}

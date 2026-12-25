@@ -48,6 +48,21 @@ export function formatUtc(timestamp: string): string {
   return `${month} ${day}, ${hh}:${mm} UTC`;
 }
 
+/** Format chart ticks at a cadence appropriate to the selected history window. */
+export function formatGenreAxisDate(timestamp: number, range: string): string {
+  const date = new Date(timestamp);
+  const month = date.toLocaleString("en-US", { month: "short", timeZone: "UTC" });
+  const day = date.getUTCDate();
+  if (range === "3d") {
+    return `${month} ${day} ${String(date.getUTCHours()).padStart(2, "0")}:00`;
+  }
+  if (range === "1w") {
+    const weekday = date.toLocaleString("en-US", { weekday: "short", timeZone: "UTC" });
+    return `${weekday}, ${month} ${day}`;
+  }
+  return `${month} ${String(day).padStart(2, "0")}`;
+}
+
 /** ISO timestamp → "15:00" (UTC clock time, for dense stamp lines). */
 export function formatUtcTime(timestamp: string): string {
   const d = new Date(timestamp);
