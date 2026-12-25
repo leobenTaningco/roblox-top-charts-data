@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatGenreAxisDate } from "./format";
+import { formatCount, formatGenreAxisDate, truncateLabel } from "./format";
 
 describe("formatGenreAxisDate", () => {
   const timestamp = Date.parse("2026-03-01T04:05:00Z");
@@ -14,5 +14,21 @@ describe("formatGenreAxisDate", () => {
 
   it("shows a compact date for the monthly window", () => {
     expect(formatGenreAxisDate(timestamp, "1mo")).toBe("Mar 01");
+  });
+});
+
+describe("truncateLabel", () => {
+  it("preserves short labels", () => {
+    expect(truncateLabel("Action", 8)).toBe("Action");
+  });
+
+  it("truncates long labels without splitting the visible text awkwardly", () => {
+    expect(truncateLabel("Survival, Simulation", 12)).toBe("Survival, S…");
+  });
+});
+
+describe("formatCount", () => {
+  it("keeps large counts exact and groups their digits", () => {
+    expect(formatCount(1_234_567_890)).toBe("1,234,567,890");
   });
 });

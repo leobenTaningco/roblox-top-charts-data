@@ -340,7 +340,10 @@ function MovementColumn({
                 >
                   {game.game_name}
                 </Link>
-                <p className="truncate text-data text-ink-faint">
+                <p
+                  title={`${game.genre_l1 ?? "Genre unavailable"}${game.genre_l2 ? ` / ${game.genre_l2}` : ""}`}
+                  className="truncate text-data text-ink-faint"
+                >
                   {game.genre_l1 ?? "Genre unavailable"}
                   {game.genre_l2 ? ` / ${game.genre_l2}` : ""}
                 </p>
@@ -398,7 +401,8 @@ function ChartTable({ games }: { games: RankedGame[] }) {
                 <div className="min-w-0">
                   <Link
                     href={`/games/${game.universe_id}`}
-                    className="text-ink no-underline hover:text-accent hover:underline"
+                    className="block max-w-[32rem] truncate text-ink no-underline hover:text-accent hover:underline"
+                    title={game.game_name}
                   >
                     {game.game_name}
                   </Link>
@@ -442,14 +446,15 @@ function GenreCell({
 }) {
   const l1 = enrichment?.genre_l1 ?? snapshotGenre;
   const l2 = enrichment?.genre_l2 ?? null;
+  const label = [l1, l2].filter(Boolean).join(" / ");
   if (status === "pending") {
-    return <span className="text-data text-ink-faint">{l1 ?? "—"}</span>;
+    return <span title={label || undefined} className="text-data text-ink-faint">{l1 ?? "—"}</span>;
   }
   if (!l1 && !l2) {
     return <span className="text-data text-ink-faint">—</span>;
   }
   return (
-    <span className="text-data text-ink-soft">
+    <span title={label} className="text-data text-ink-soft">
       {l1 ?? "—"}
       {l2 ? <span className="text-ink-faint"> / {l2}</span> : null}
     </span>
