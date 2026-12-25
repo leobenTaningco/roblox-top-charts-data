@@ -1,12 +1,16 @@
 {
   "version": "5",
   "specifiers": {
+    "jsr:@deno/installer-shell-setup@*": "0.3.4",
     "jsr:@supabase/functions-js@2": "2.120.1",
     "npm:@supabase/server@1": "1.10.0_@supabase+supabase-js@2.120.1",
     "npm:@supabase/supabase-js@2": "2.120.1",
     "npm:openai@^4.52.5": "4.104.0"
   },
   "jsr": {
+    "@deno/installer-shell-setup@0.3.4": {
+      "integrity": "48665d1a737d487cce6874bc97bba70a5aeffa7053aca3f60df93c6fab8963b4"
+    },
     "@supabase/functions-js@2.120.1": {
       "integrity": "ea7bb0bafcae6a3cc1cfab17d14bfbe4926e67816030c0e359c16766a28f6392",
       "dependencies": [

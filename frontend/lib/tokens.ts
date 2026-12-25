@@ -48,3 +48,16 @@ export const CATEGORY_HUES: Record<string, string> = {
   "top-playing-now": tokens.colors["cat-playing"],
   "top-earning": tokens.colors["cat-earning"],
 };
+
+// Genre trend series colors — validated dark-surface categorical palette
+// (slots 1-6, adjacent-pair CVD-safe; verified with scripts/validate_palette.js).
+// Assigned by genre identity (alphabetical), never by rank, so a genre keeps its
+// color across range changes. Surfaces: paper #121517 / paperDeep #181c1e.
+export const GENRE_HUES: readonly string[] = [
+  "#338ced", // blue
+  "#e76624", // orange
+  "#00a888", // aqua
+  "#d28e05", // yellow
+  "#e24d8b", // magenta
+  "#0aac23", // green
+] as const;

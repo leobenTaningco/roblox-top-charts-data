@@ -22,6 +22,15 @@ export function formatDelta(value: number | null): string {
   return sign + numberFormatter.format(Math.abs(value));
 }
 
+/** Signed growth rate, one decimal: 11.1 → "+11.1%", -20 → "−20%", null → "—". */
+export function formatGrowthRate(value: number | null): string {
+  if (value === null) return "—";
+  const rounded = Math.round(value * 10) / 10;
+  if (rounded === 0) return "±0%";
+  const sign = rounded > 0 ? "+" : "−";
+  return `${sign}${Math.abs(rounded).toLocaleString("en-US", { maximumFractionDigits: 1 })}%`;
+}
+
 /** Upvote/downvote ratio as a percentage of total votes; null when no votes at all. */
 export function likeRatio(upvotes: number, downvotes: number): number | null {
   const total = upvotes + downvotes;

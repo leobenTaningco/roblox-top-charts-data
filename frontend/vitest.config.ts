@@ -10,5 +10,9 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["lib/**/*.test.ts", "components/**/*.test.tsx", "app/**/*.test.tsx"],
+    env: {
+      NEXT_PUBLIC_SUPABASE_URL: "http://localhost",
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "test_key",
+    },
   },
 });
