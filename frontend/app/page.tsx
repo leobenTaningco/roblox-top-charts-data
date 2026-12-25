@@ -16,7 +16,7 @@ import { MoversTable, type MoverRow } from "@/components/MoversTable";
 /**
  * Overview — the four chart categories side by side, plus what changed since
  * each category's previous snapshot. Rows are ordered by current player count
- * (derived; Roblox's official rank is not stored — see the /data note).
+ * (derived; Roblox's official rank is not stored).
  */
 export default function OverviewPage() {
   const [snaps, setSnaps] = useState<Partial<Record<ChartCategory, CategorySnapshot>>>({});
