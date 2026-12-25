@@ -15,6 +15,7 @@ import {
 import type { GenreStat } from "@/lib/queries";
 import { formatCompact, formatCount } from "@/lib/format";
 import { tokens } from "@/lib/tokens";
+import { ChartCategoryTick } from "@/components/ChartCategoryTick";
 
 const BAR_HEIGHT = 22;
 const BAR_GAP = 6;
@@ -98,7 +99,7 @@ export function GenreChart({
                     dataKey="genre"
                     width={130}
                     stroke={tokens.colors.ruleStrong}
-                    tick={{ fill: tokens.colors.inkSoft, fontSize: 11 }}
+                    tick={<ChartCategoryTick />}
                     tickLine={false}
                   />
                   <RechartsTooltip content={<GenreTooltip kind="players" />} cursor={{ fill: tokens.colors.paperDeep }} />
@@ -106,7 +107,7 @@ export function GenreChart({
                     {rows.map((r) => (
                       <Cell
                         key={r.genre}
-                        fill={r.isCurrent ? tokens.colors.accent : tokens.colors.ruleStrong}
+                        fill={r.isCurrent ? tokens.colors.accent : tokens.colors.inkFaint}
                       />
                     ))}
                     <LabelList
@@ -146,7 +147,7 @@ export function GenreChart({
                     {rows.map((r) => (
                       <Cell
                         key={r.genre}
-                        fill={r.isCurrent ? tokens.colors.accent : tokens.colors.ruleStrong}
+                        fill={r.isCurrent ? tokens.colors.accent : tokens.colors.inkFaint}
                       />
                     ))}
                   </Bar>
@@ -202,7 +203,10 @@ function GenreTable({ rows }: { rows: GenreRow[] }) {
               key={r.genre}
               className={`border-b-hairline border-rule last:border-b-0 ${r.isCurrent ? "bg-paper-deep" : ""}`}
             >
-              <td className={`px-4 py-1.5 ${r.isCurrent ? "font-semibold text-accent" : "text-ink"}`}>
+              <td
+                title={r.genre}
+                className={`px-4 py-1.5 ${r.isCurrent ? "font-semibold text-accent" : "text-ink"}`}
+              >
                 {r.genre}
                 {r.isCurrent && <span className="ml-2 text-ink-faint">(this game’s genre)</span>}
               </td>

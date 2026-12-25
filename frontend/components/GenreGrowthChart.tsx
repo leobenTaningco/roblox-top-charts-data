@@ -1,9 +1,11 @@
 "use client";
 
-import { ResponsiveContainer, BarChart, Bar, Cell, XAxis, YAxis, LabelList, Tooltip, CartesianGrid } from "recharts";
-import { HISTORY_RANGES, type HistoryRangeKey } from "../lib/types";
-import { formatGrowthRate } from "../lib/format";
-import { CATEGORY_HUES } from "../lib/tokens";
+import { useState } from "react";
+import { ResponsiveContainer, BarChart, Bar, Cell, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
+import { type HistoryRangeKey } from "../lib/types";
+import { formatCompact, formatCount, formatDelta, formatGrowthRate } from "../lib/format";
+import { tokens } from "../lib/tokens";
+import { ChartCategoryTick } from "@/components/ChartCategoryTick";
 
 const BAR_HEIGHT = 22;
 const BAR_GAP = 6;
@@ -34,6 +36,7 @@ export const GenreGrowthChartContainer: React.FC<GenreGrowthChartProps> = ({
   range,
   byGenre,
 }) => {
+  const [showTable, setShowTable] = useState(false);
   // Sort by total_delta desc so biggest movers come first.
   const sorted = [...byGenre].sort((a, b) => b.total_delta - a.total_delta);
 
@@ -55,57 +58,76 @@ export const GenreGrowthChartContainer: React.FC<GenreGrowthChartProps> = ({
           Genre growth — {LABELS[range]}
         </span>
         <button
-          aria-pressed={false}
-          onClick={() => {}}
+          type="button"
+          aria-pressed={showTable}
+          onClick={() => setShowTable((value) => !value)}
           className="text-xs underline underline-offset-2 hover:text-accent"
         >
-          Toggle table
+          {showTable ? "Chart" : "Table"}
         </button>
       </div>
 
-      <ResponsiveContainer width="100%" height={chartHeight}>
-        <BarChart
-          layout="vertical"
-          data={sorted}
-          margin={CHART_MARGIN}
-        >
-          <CartesianGrid stroke="#23282a" vertical={false} className="stroke-ink-faint" />
-          <YAxis
-            type="category"
-            dataKey="genre_l1"
-            width={130}
-            className="tick:text-[11px] fill-ink-faint"
-          />
-          <XAxis
-            type="number"
-            domain={[-maxMagnitude, maxMagnitude]}
-            tickLine={false}
-            className="tick:text-[11px] fill-ink-faint"
-          />
-          <LabelList
-            dataKey="genre_l1"
-            position="right"
-            formatter={() => ""}
-            className="fill-ink-faint"
-            fontSize={11}
-          />
-          <Tooltip
-            labelFormatter={(value: any) => `${value > 0 ? "+" : ""}${value} players`}
-          />
-          <Bar
-            dataKey="total_delta"
-            barSize={BAR_HEIGHT}
-            radius={[0, 2, 2, 0]}
-          >
-            {sorted.map((entry, index) => (
-              <Cell
-                key={`cell-${entry.genre_l1}`}
-                fill={entry.total_delta >= 0 ? "#4cc38a" : "#ef7a6d"}
-              />
-            ))}
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
+      {showTable ? (
+        <div className="overflow-x-auto">
+          <table className="w-full text-data">
+            <thead>
+              <tr className="border-b-hairline border-rule-strong text-left text-ink-faint">
+                <th scope="col" className="px-4 py-1.5 font-medium">Genre</th>
+                <th scope="col" className="px-4 py-1.5 text-right font-medium">Player change</th>
+                <th scope="col" className="px-4 py-1.5 text-right font-medium">Games</th>
+                <th scope="col" className="px-4 py-1.5 text-right font-medium">Avg. growth</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sorted.map((entry) => (
+                <tr key={entry.genre_l1} className="border-b-hairline border-rule last:border-b-0">
+                  <td title={entry.genre_l1} className="px-4 py-1.5 text-ink">{entry.genre_l1}</td>
+                  <td className="px-4 py-1.5 text-right font-mono tabular-nums text-ink">
+                    {formatDelta(entry.total_delta)}
+                  </td>
+                  <td className="px-4 py-1.5 text-right font-mono tabular-nums text-ink-soft">
+                    {formatCount(entry.game_count)}
+                  </td>
+                  <td className="px-4 py-1.5 text-right font-mono tabular-nums text-ink">
+                    {formatGrowthRate(entry.avg_growth_rate)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <ResponsiveContainer width="100%" height={chartHeight}>
+          <BarChart layout="vertical" data={sorted} margin={CHART_MARGIN}>
+            <CartesianGrid stroke={tokens.colors.rule} vertical={false} />
+            <YAxis
+              type="category"
+              dataKey="genre_l1"
+              width={130}
+              tick={<ChartCategoryTick />}
+              tickLine={false}
+              axisLine={{ stroke: tokens.colors.ruleStrong }}
+            />
+            <XAxis
+              type="number"
+              domain={[-maxMagnitude, maxMagnitude]}
+              tickFormatter={(value: number) => formatCompact(value)}
+              tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
+              tickLine={false}
+              axisLine={{ stroke: tokens.colors.ruleStrong }}
+            />
+            <Tooltip content={<GenreGrowthTooltip />} cursor={{ fill: tokens.colors.paperDeep }} />
+            <Bar dataKey="total_delta" barSize={BAR_HEIGHT} radius={[0, 2, 2, 0]}>
+              {sorted.map((entry) => (
+                <Cell
+                  key={`cell-${entry.genre_l1}`}
+                  fill={entry.total_delta >= 0 ? tokens.colors.gain : tokens.colors.loss}
+                />
+              ))}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      )}
 
       <div className="text-xs text-ink-faint flex justify-between gap-4">
         <span className="text-[#4cc38a]">▲ gain</span>
@@ -114,3 +136,25 @@ export const GenreGrowthChartContainer: React.FC<GenreGrowthChartProps> = ({
     </div>
   );
 };
+
+function GenreGrowthTooltip({
+  active,
+  payload,
+}: {
+  active?: boolean;
+  payload?: { payload: GenreGrowthPoint }[];
+}) {
+  const entry = payload?.[0]?.payload;
+  if (!active || !entry) return null;
+  return (
+    <div className="border-hairline border-rule-strong bg-ground px-2.5 py-1.5 font-mono text-data shadow">
+      <div className="text-ink-soft">{entry.genre_l1}</div>
+      <div className="mt-0.5 font-semibold tabular-nums text-ink">
+        {formatDelta(entry.total_delta)} players
+      </div>
+      <div className="text-ink-faint">
+        {formatCount(entry.game_count)} games · {formatGrowthRate(entry.avg_growth_rate)} avg. growth
+      </div>
+    </div>
+  );
+}

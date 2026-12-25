@@ -14,7 +14,7 @@ import {
 } from "recharts";
 import { HISTORY_RANGES, type ChartCategory, type HistoryRangeKey } from "@/lib/types";
 import { resolveHistoryRange, getGenreTrend, type GenreTrendPoint } from "@/lib/queries";
-import { formatCompact, formatCount, formatUtc } from "@/lib/format";
+import { formatCompact, formatCount, formatUtc, truncateLabel } from "@/lib/format";
 import { tokens } from "@/lib/tokens";
 import { GENRE_HUES } from "@/lib/tokens";
 
@@ -248,6 +248,7 @@ export function GenreTrendChart({
                 verticalAlign="top"
                 align="right"
                 height={36}
+                formatter={(value: string) => <span title={value}>{truncateLabel(value, 16)}</span>}
               />
               {series.map((s) => (
                 <Line
@@ -302,7 +303,7 @@ function GenreTrendTableView({
         <thead>
           <tr className="border-b-hairline border-rule-strong text-left text-ink-faint">
             {headers.map((h) => (
-              <th key={h} className="border-b-hairline border-rule px-4 py-2 font-medium">
+              <th key={h} title={h} className="border-b-hairline border-rule px-4 py-2 font-medium">
                 {h}
               </th>
             ))}
@@ -314,7 +315,7 @@ function GenreTrendTableView({
               <td className="px-4 py-2 text-ink-soft">{row.label}</td>
               {series.map((s) => (
                 <td key={s.key} className="px-4 py-2 text-right">
-                  {row[s.key] !== undefined ? formatCompact(row[s.key] as number) : "—"}
+                  {row[s.key] !== undefined ? formatCount(row[s.key] as number) : "—"}
                 </td>
               ))}
             </tr>
