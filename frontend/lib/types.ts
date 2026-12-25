@@ -90,6 +90,7 @@ export interface RankedGame {
 export interface ExitedGame {
   universe_id: number;
   game_name: string;
+  genre_l1: string | null;
   /** Its player count in the previous (last) snapshot it appeared in. */
   last_player_count: number;
 }
