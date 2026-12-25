@@ -42,7 +42,8 @@ interface GenreEndpointSeries {
 interface TrendChartDataPoint {
   t: number;
   label: string;
-  [genre: string]: number | undefined;
+  // Dynamic genre keys (e.g. "Action", "Adventure") assigned by useMemo.
+  [key: string]: number | string | undefined;
 }
 
 /**
@@ -51,88 +52,50 @@ interface TrendChartDataPoint {
  * Missing/incomplete data gracefully renders empty/placeholder states.
  */
 export function GenreEndpointCharts({ range }: { range: HistoryRangeKey }) {
+  // Hooks MUST run before any early returns to satisfy React's Rules of Hooks.
   const [genreStats, setGenreStats] = useState<Array<{
     genre: string;
     totalPlayers: number;
     gameCount: number;
-  } | null>>(null);
+  }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [trendPoints, setTrendPoints] = useState<Array<{
+    scraped_at: string;
+    genre_l1: string;
+    total_players: number;
+  }>>([]);
 
   useEffect(() => {
     const { fromUtc, toUtc } = resolveHistoryRange(range);
     getGenreStats(fromUtc, toUtc, 10)
       .then((stats) => {
-        if (!loading) setGenreStats(stats);
+        setGenreStats(stats ?? []);
       })
       .catch((err) => {
-        if (!loading) setError(err.message ?? "Unknown error");
+        setError(err.message ?? "Unknown error");
       })
       .finally(() => {
-        if (!loading) setLoading(false);
+        setLoading(false);
       });
     return () => {
       // unmount guard handled by loading flag
     };
   }, [range]);
 
-  // If data is still loading or empty, show placeholders.
-  if (loading || (!genreStats || genreStats.length === 0)) {
-    return (
-      <div className="space-y-4 p-6 text-data text-ink-soft">
-        <div className="text-center">
-          <p>Loading genre data…</p>
-        </div>
-        <div className="mt-4">
-          <p className="text-ink-faint" style={{ fontSize: 12 }}>
-            No genre data available for {formatRangeLabel(range)} range.
-            The scraper may not have collected sufficient data yet for this window.
-          </p>
-        </div>
-      </div>
-    );
-  }
+  useEffect(() => {
+    const { fromUtc, toUtc } = resolveHistoryRange(range);
+    getGenreTrend(fromUtc, toUtc).then((pts) => {
+      setTrendPoints(pts ?? []);
+    });
+  }, [range]);
 
-  if (error) {
-    return (
-      <div className="p-6 text-data text-loss">
-        Couldn't load genre stats: {error}
-      </div>
-    );
-  }
-
-  // Sort genres by total players descending and take top N.
+  // Derived data (pure, no hooks beyond the useMemo below).
   const sorted = [...genreStats].sort((a, b) => b.totalPlayers - a.totalPlayers);
   const topGenres = sorted.slice(0, MAX_SERIES);
   const otherGenre = sorted.length > MAX_SERIES ? sorted[MAX_SERIES] : null;
 
-  // Build the series for the line/area charts from the trend data.
-  // We get trend points per genre; here we'll compute per-timestamp totals
-  // from the aggregated endpoint stats (simple player counts per genre).
-  // For a more robust trend, call getGenreTrend, but the endpoint uses
-  // the aggregated stats for the bar/area charts.
-
-  // --------------------------------------------------------------------
-  // 1. Multi line chart: genre popularity over time (line per genre)
-  // --------------------------------------------------------------------
-  const [trendPoints, setTrendPoints] = useState<Array<{
-    scraped_at: string;
-    genre_l1: string;
-    total_players: number;
-  } | null>>(null);
-
-  useEffect(() => {
-    const { fromUtc, toUtc } = resolveHistoryRange(range);
-    getGenreTrend(fromUtc, toUtc).then((pts) => {
-      if (!loading) setTrendPoints(pts);
-    });
-  }, [range, loading]);
-
-  // --------------------------------------------------------------------
-  // Render the three charts
-  // --------------------------------------------------------------------
-
-  // --- Multi Line Chart ---
+  // useMemo must be called in the same order on every render.
   const lineChartData = useMemo((): TrendChartDataPoint[] => {
     if (!trendPoints || trendPoints.length === 0) return [];
     // Group players by timestamp and genre.
@@ -147,18 +110,17 @@ export function GenreEndpointCharts({ range }: { range: HistoryRangeKey }) {
     // Build chart data: one point per timestamp with all genre values.
     const result: TrendChartDataPoint[] = [];
     for (const [t, genreMap] of byTime.entries()) {
-      const genreObj: Record<string, number> = {};
-      for (const [k, v] of genreMap.entries()) {
-        genreObj[k] = v ?? 0;
-      }
-      result.push({
+      const point: TrendChartDataPoint = {
         t: new Date(t).getTime(),
         label: new Date(t).toLocaleDateString("en-US", {
           month: "short",
           day: "numeric",
         }),
-        ...genreObj,
-      });
+      };
+      for (const [k, v] of genreMap.entries()) {
+        point[k] = v ?? 0;
+      }
+      result.push(point);
     }
     return result.sort((a, b) => a.t - b.t);
   }, [trendPoints]);
@@ -167,16 +129,22 @@ export function GenreEndpointCharts({ range }: { range: HistoryRangeKey }) {
   // the top genres' "latest" values as a placeholder; for a real trend chart,
   // the getGenreTrend data would be used. Here we render a note and a simple
   // representation.
-  const lineChartEmpty = trendPoints == null || trendPoints.length === 0;
+  const lineChartEmpty = !trendPoints || trendPoints.length === 0;
 
-  // --- Stacked Area Chart ---
   const areaChartData = useMemo<TrendChartDataPoint[]>(() => {
     if (!trendPoints || trendPoints.length === 0) return [];
     // Aggregate per timestamp: total players across all genres.
-    const byTime = new Map<string, { t: number; players: number }>();
-    for (const tp of trendPoints) {
-      const row = byTime.get(tp.scraped_at) ?? { t: new Date(tp.scraped_at).getTime(), players: 0 };
-      row.players += tp.total_players;
+    const byTime = new Map<string, { t: number; players: number; label: string }>();
+    for (const tp of trendPoints ?? []) {
+      const row = byTime.get(tp.scraped_at) ?? {
+        t: new Date(tp.scraped_at).getTime(),
+        players: 0,
+        label: new Date(tp.scraped_at).toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+        }),
+      };
+      row.players += tp.total_players ?? 0;
       row.t = new Date(tp.scraped_at).getTime();
       byTime.set(tp.scraped_at, row);
     }
@@ -191,6 +159,47 @@ export function GenreEndpointCharts({ range }: { range: HistoryRangeKey }) {
     gameCount: g.gameCount,
   }));
 
+  // Conditional rendering: check loading, error, and data availability first.
+  if (loading) {
+    return (
+      <div className="space-y-4 p-6 text-data text-ink-soft">
+        <div className="text-center">
+          <p>Loading genre data...</p>
+        </div>
+        <div className="mt-4">
+          <p className="text-ink-faint" style={{ fontSize: 12 }}>
+            No genre data available for {formatRangeLabel(range)} range.
+            The scraper may not have collected sufficient data yet for this window.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="p-6 text-data text-loss">
+        Couldn&apos;t load genre stats: {error}
+      </div>
+    );
+  }
+
+  if (!range || trendPoints.length === 0 || genreStats.length === 0) {
+    return (
+      <div className="text-center">
+        <p>Loading genre data...</p>
+        <p className="text-ink-faint">
+          No genre data available for {formatRangeLabel(range)} range. The
+          scraper may not have collected enough data points yet for this
+          window. Try expanding the range or checking back later.
+        </p>
+      </div>
+    );
+  }
+
+  // --------------------------------------------------------------------
+  // Render the three charts
+  // --------------------------------------------------------------------
   return (
     <div className="space-y-6">
       {/* Range context bar */}
@@ -283,7 +292,7 @@ export function GenreEndpointCharts({ range }: { range: HistoryRangeKey }) {
           <p className="text-ink-faint text-xs">
             Stacked area showing cumulative genre players per timestamp. Each
             color represents a genre from the top-{MAX_SERIES} set; remaining
-            genres fold into "Other".
+            genres fold into Other.
           </p>
           <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
             <AreaChart
