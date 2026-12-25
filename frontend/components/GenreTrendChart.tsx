@@ -12,7 +12,7 @@ import {
   Legend,
   LabelList,
 } from "recharts";
-import { HISTORY_RANGES, type HistoryRangeKey } from "@/lib/types";
+import { HISTORY_RANGES, type ChartCategory, type HistoryRangeKey } from "@/lib/types";
 import { resolveHistoryRange, getGenreTrend, type GenreTrendPoint } from "@/lib/queries";
 import { formatCompact, formatCount, formatUtc } from "@/lib/format";
 import { tokens } from "@/lib/tokens";
@@ -41,8 +41,17 @@ interface TrendChartDataPoint {
  * categorical palette assigned by genre identity (alphabetical within the
  * visible set), never by rank. Legend for >= 2 series, direct end-labels,
  * crosshair tooltip, and a table-view twin.
+ *
+ * When `category` is given the trend covers that chart category's games only
+ * (e.g. the /charts/top-trending page); otherwise it spans all categories.
  */
-export function GenreTrendChart({ range }: { range: HistoryRangeKey }) {
+export function GenreTrendChart({
+  range,
+  category,
+}: {
+  range: HistoryRangeKey;
+  category?: ChartCategory;
+}) {
   const [points, setPoints] = useState<GenreTrendPoint[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showTable, setShowTable] = useState(false);
@@ -50,7 +59,7 @@ export function GenreTrendChart({ range }: { range: HistoryRangeKey }) {
   useEffect(() => {
     const { fromUtc, toUtc } = resolveHistoryRange(range);
     let cancelled = false;
-    getGenreTrend(fromUtc, toUtc)
+    getGenreTrend(fromUtc, toUtc, 5000, category)
       .then((p) => {
         if (!cancelled) setPoints(p);
       })
@@ -60,7 +69,7 @@ export function GenreTrendChart({ range }: { range: HistoryRangeKey }) {
     return () => {
       cancelled = true;
     };
-  }, [range]);
+  }, [range, category]);
 
   const { series, empty } = useMemo(() => {
     if (!points || points.length === 0) {

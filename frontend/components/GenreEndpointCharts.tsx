@@ -15,301 +15,225 @@ import {
   Area,
   BarChart,
   Bar,
-  Cell,
 } from "recharts";
-import { HISTORY_RANGES, type HistoryRangeKey } from "@/lib/types";
-import {
-  resolveHistoryRange,
-  getGenreStats,
-  getGenreTrend,
-  getHistoryRanges,
-  formatRangeLabel,
-} from "@/lib/queries";
-import { formatCompact } from "@/lib/format";
-import { tokens } from "@/lib/tokens";
-import { GENRE_HUES } from "@/lib/tokens";
+import { resolveHistoryRange, getGenreTrend, formatRangeLabel, type GenreTrendPoint } from "@/lib/queries";
+import { formatCompact, formatCount, formatUtc } from "@/lib/format";
+import { tokens, GENRE_HUES } from "@/lib/tokens";
 
 const CHART_HEIGHT = 300;
 const MAX_SERIES = 6; // validated palette slots; tail folds into "Other"
+const BAR_COUNT = 10;
 
-interface GenreEndpointSeries {
+interface TrendSeries {
   key: string;
-  name: string;
   color: string;
-  points: { scraped_at: string; total_players: number }[];
 }
 
 interface TrendChartDataPoint {
   t: number;
   label: string;
-  // Dynamic genre keys (e.g. "Action", "Adventure") assigned by useMemo.
+  // Dynamic series keys (e.g. "Action", "Other") assigned by useMemo.
   [key: string]: number | string | undefined;
+}
+
+interface BarDatum {
+  genre: string;
+  totalPlayers: number;
+  gameCount: number;
+}
+
+// Range options for the genres page toggle — 3h and daily excluded; 3 days minimum.
+export const GENRE_RANGES = [
+  { key: "3d", label: "Every 3 days", hours: 72 },
+  { key: "1w", label: "Weekly", hours: 168 },
+  { key: "1mo", label: "Monthly", hours: 720 },
+] as const;
+
+export type GenreRangeKey = (typeof GENRE_RANGES)[number]["key"];
+
+function formatAxisDate(v: number): string {
+  const d = new Date(v);
+  const month = d.toLocaleString("en-US", { month: "short", timeZone: "UTC" });
+  const day = d.getUTCDate();
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  return `${month} ${day} ${hh}:00`;
 }
 
 /**
  * Genre endpoint charts: multi line, stacked area, and horizontal bar.
- * Top genres by total players over the selected historical range.
- * Missing/incomplete data gracefully renders empty/placeholder states.
+ * One paginated getGenreTrend read feeds all three: per-pass series for the
+ * line/area charts, window totals for the bar ranking. Top genres ranked by
+ * total players over the window; the tail folds into "Other".
  */
-export function GenreEndpointCharts({ range }: { range: HistoryRangeKey }) {
-  // Hooks MUST run before any early returns to satisfy React's Rules of Hooks.
-  const [genreStats, setGenreStats] = useState<Array<{
-    genre: string;
-    totalPlayers: number;
-    gameCount: number;
-  }>>([]);
+export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
+  const [points, setPoints] = useState<GenreTrendPoint[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [trendPoints, setTrendPoints] = useState<Array<{
-    scraped_at: string;
-    genre_l1: string;
-    total_players: number;
-  }>>([]);
 
   useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
     const { fromUtc, toUtc } = resolveHistoryRange(range);
-    getGenreStats(fromUtc, toUtc, 10)
-      .then((stats) => {
-        setGenreStats(stats ?? []);
+    getGenreTrend(fromUtc, toUtc)
+      .then((p) => {
+        if (!cancelled) setPoints(p ?? []);
       })
-      .catch((err) => {
-        setError(err.message ?? "Unknown error");
+      .catch((err: Error) => {
+        if (!cancelled) setError(err.message ?? "Unknown error");
       })
       .finally(() => {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       });
     return () => {
-      // unmount guard handled by loading flag
+      cancelled = true;
     };
   }, [range]);
 
-  useEffect(() => {
-    const { fromUtc, toUtc } = resolveHistoryRange(range);
-    getGenreTrend(fromUtc, toUtc).then((pts) => {
-      setTrendPoints(pts ?? []);
-    });
-  }, [range]);
-
-  // Derived data (pure, no hooks beyond the useMemo below).
-  const sorted = [...genreStats].sort((a, b) => b.totalPlayers - a.totalPlayers);
-  const topGenres = sorted.slice(0, MAX_SERIES);
-  const otherGenre = sorted.length > MAX_SERIES ? sorted[MAX_SERIES] : null;
-
-  // useMemo must be called in the same order on every render.
-  const lineChartData = useMemo((): TrendChartDataPoint[] => {
-    if (!trendPoints || trendPoints.length === 0) return [];
-    // Group players by timestamp and genre.
-    const byTime = new Map<string, Map<string, number>>();
-    for (const tp of trendPoints ?? []) {
-      if (!tp?.genre_l1) continue;
-      const genreMap = byTime.get(tp.scraped_at) ?? new Map();
-      const current = genreMap.get(tp.genre_l1) ?? 0;
-      genreMap.set(tp.genre_l1, current + (tp.total_players ?? 0));
-      byTime.set(tp.scraped_at, genreMap);
-    }
-    // Build chart data: one point per timestamp with all genre values.
-    const result: TrendChartDataPoint[] = [];
-    for (const [t, genreMap] of byTime.entries()) {
-      const point: TrendChartDataPoint = {
-        t: new Date(t).getTime(),
-        label: new Date(t).toLocaleDateString("en-US", {
-          month: "short",
-          day: "numeric",
-        }),
+  // All three charts derive from one pass over the points: window totals rank
+  // genres (bar chart, top 10) and pick the visible series (line/area, top 6
+  // + "Other"); per-pass values build the time rows. getGenreTrend already
+  // deduplicated games per pass, so no re-dedup here.
+  const { series, chartData, barData } = useMemo(() => {
+    if (points.length === 0) {
+      return {
+        series: [] as TrendSeries[],
+        chartData: [] as TrendChartDataPoint[],
+        barData: [] as BarDatum[],
       };
-      for (const [k, v] of genreMap.entries()) {
-        point[k] = v ?? 0;
+    }
+
+    const totals = new Map<string, { players: number; games: number }>();
+    for (const p of points) {
+      const genre = p.genre_l1 || "Uncategorized";
+      const cur = totals.get(genre) ?? { players: 0, games: 0 };
+      cur.players += p.total_players;
+      cur.games += p.game_count;
+      totals.set(genre, cur);
+    }
+    const ranked: BarDatum[] = [...totals.entries()]
+      .map(([genre, s]) => ({ genre, totalPlayers: s.players, gameCount: s.games }))
+      .sort((a, b) => b.totalPlayers - a.totalPlayers);
+    const barData = ranked.slice(0, BAR_COUNT);
+
+    const topGenres = ranked.slice(0, MAX_SERIES).map((r) => r.genre).sort();
+    const topSet = new Set(topGenres);
+    const hasOther = ranked.length > topGenres.length;
+
+    const series: TrendSeries[] = topGenres.map((genre, i) => ({
+      key: genre,
+      color: GENRE_HUES[i % GENRE_HUES.length],
+    }));
+    if (hasOther) series.push({ key: "Other", color: tokens.colors.inkSoft });
+
+    // One row per scrape pass, one column per series.
+    const byTime = new Map<string, TrendChartDataPoint>();
+    const row = (scraped_at: string): TrendChartDataPoint => {
+      let r = byTime.get(scraped_at);
+      if (!r) {
+        r = { t: new Date(scraped_at).getTime(), label: formatUtc(scraped_at) };
+        byTime.set(scraped_at, r);
       }
-      result.push(point);
+      return r;
+    };
+    for (const p of points) {
+      const genre = p.genre_l1 || "Uncategorized";
+      const key = topSet.has(genre) ? genre : hasOther ? "Other" : null;
+      if (key === null) continue;
+      const r = row(p.scraped_at);
+      r[key] = (r[key] as number | undefined ?? 0) + p.total_players;
     }
-    return result.sort((a, b) => a.t - b.t);
-  }, [trendPoints]);
 
-  // Simplified: use the aggregated stats to build a basic line chart showing
-  // the top genres' "latest" values as a placeholder; for a real trend chart,
-  // the getGenreTrend data would be used. Here we render a note and a simple
-  // representation.
-  const lineChartEmpty = !trendPoints || trendPoints.length === 0;
+    const chartData = [...byTime.values()].sort((a, b) => a.t - b.t);
+    return { series, chartData, barData };
+  }, [points]);
 
-  const areaChartData = useMemo<TrendChartDataPoint[]>(() => {
-    if (!trendPoints || trendPoints.length === 0) return [];
-    // Aggregate per timestamp: total players across all genres.
-    const byTime = new Map<string, { t: number; players: number; label: string }>();
-    for (const tp of trendPoints ?? []) {
-      const row = byTime.get(tp.scraped_at) ?? {
-        t: new Date(tp.scraped_at).getTime(),
-        players: 0,
-        label: new Date(tp.scraped_at).toLocaleDateString("en-US", {
-          month: "short",
-          day: "numeric",
-        }),
-      };
-      row.players += tp.total_players ?? 0;
-      row.t = new Date(tp.scraped_at).getTime();
-      byTime.set(tp.scraped_at, row);
-    }
-    return [...byTime.values()].sort((a, b) => a.t - b.t);
-  }, [trendPoints]);
+  const seriesByKey = new Map(series.map((s) => [s.key, s]));
 
-  // --- Horizontal Bar Chart (Top 10 genres) ---
-  // Build bar data from the endpoint stats.
-  const barData = sorted.map((g) => ({
-    genre: g.genre,
-    players: g.totalPlayers,
-    gameCount: g.gameCount,
-  }));
+  function TrendTooltip({
+    active,
+    payload,
+    label,
+  }: {
+    active?: boolean;
+    payload?: any[];
+    label?: string | number;
+  }) {
+    if (!active || !payload || payload.length === 0) return null;
+    return (
+      <div className="border-hairline border-rule-strong bg-ground px-2.5 py-1.5 font-mono text-data shadow">
+        <div className="text-ink-soft">{label}</div>
+        {payload.map((entry) => {
+          const color = seriesByKey.get(entry.dataKey)?.color ?? tokens.colors.inkFaint;
+          return (
+            <div key={entry.dataKey} className="mt-0.5 flex items-baseline gap-1.5">
+              <span
+                aria-hidden
+                className="inline-block h-0.5 w-3 rounded"
+                style={{ backgroundColor: color }}
+              />
+              <span className="font-semibold text-ink">{entry.dataKey}</span>
+              <span className="tabular-nums text-ink-faint">
+                {formatCount(Number(entry.value))} players
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
 
-  // Conditional rendering: check loading, error, and data availability first.
+  // Loading state
   if (loading) {
     return (
-      <div className="space-y-4 p-6 text-data text-ink-soft">
-        <div className="text-center">
-          <p>Loading genre data...</p>
-        </div>
-        <div className="mt-4">
-          <p className="text-ink-faint" style={{ fontSize: 12 }}>
-            No genre data available for {formatRangeLabel(range)} range.
-            The scraper may not have collected sufficient data yet for this window.
-          </p>
-        </div>
+      <div className="p-6 text-data text-ink-soft">
+        <p>Loading genre data…</p>
       </div>
     );
   }
 
+  // Error state
   if (error) {
     return (
-      <div className="p-6 text-data text-loss">
-        Couldn&apos;t load genre stats: {error}
-      </div>
+      <div className="p-6 text-data text-loss">Couldn&apos;t load genre data: {error}</div>
     );
   }
 
-  if (!range || trendPoints.length === 0 || genreStats.length === 0) {
+  // No data state
+  if (points.length === 0) {
     return (
-      <div className="text-center">
-        <p>Loading genre data...</p>
-        <p className="text-ink-faint">
-          No genre data available for {formatRangeLabel(range)} range. The
-          scraper may not have collected enough data points yet for this
-          window. Try expanding the range or checking back later.
-        </p>
+      <div className="p-6 text-data text-ink-soft">
+        No genre data available for the {formatRangeLabel(range)} window. Try a
+        wider range or check back after the next scrape pass.
       </div>
     );
   }
 
-  // --------------------------------------------------------------------
-  // Render the three charts
-  // --------------------------------------------------------------------
+  const rangeLabel = formatRangeLabel(range);
+
   return (
     <div className="space-y-6">
-      {/* Range context bar */}
-      <div className="flex items-center justify-between border-b-hairline border-rule-strong bg-paper px-4 py-2">
-        <span className="text-data text-ink-faint small">
-          {formatRangeLabel(range)} range
-        </span>
-      </div>
-
       {/* 1. Multi Line Chart: Genre popularity over time */}
-      {trendPoints != null ? (
-        <div className="p-4 border-hairline border-rule-strong bg-paper">
-          <h3 className="mb-2 text-data font-semibold text-ink">Genre popularity over time</h3>
-          {lineChartEmpty ? (
-            <p className="text-ink-faint">
-              No trend data available for {formatRangeLabel(range)} range. The
-              scraper may not have collected enough data points yet for this
-              window. Try expanding the range or checking back later.
-            </p>
-          ) : (
-            <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
-              <LineChart
-                data={lineChartData}
-                margin={{ top: 24, right: 40, bottom: 4, left: 8 }}
-              >
-                <CartesianGrid stroke={tokens.colors.rule} vertical={false} />
-                <XAxis
-                  dataKey="t"
-                  type="number"
-                  domain={["dataMin", "dataMax"]}
-                  tickFormatter={(v: number) =>
-                    new Date(v).toLocaleDateString("en-US", {
-                      month: "short",
-                      day: "numeric",
-                      timeZone: "UTC",
-                    })}
-                  stroke={tokens.colors.ruleStrong}
-                  tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
-                  tickLine={false}
-                />
-                <YAxis
-                  width={64}
-                  tickFormatter={(v: number) => formatCompact(v)}
-                  stroke={tokens.colors.ruleStrong}
-                  tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
-                  tickLine={false}
-                />
-                <RechartsTooltip content={
-                  <div className="border-hairline border-rule-strong bg-ground px-2.5 py-1.5 font-mono text-data shadow">
-                    <div className="text-ink-soft">{/* label */}</div>
-                    {/* tooltip content rendered per point */}
-                  </div>
-                } />
-                {topGenres.map((g, i) => (
-                  <Line
-                    key={g.genre}
-                    type="monotone"
-                    dataKey={g.genre}
-                    stroke={GENRE_HUES[i % GENRE_HUES.length]}
-                    strokeWidth={2}
-                    activeDot={{ r: 5, stroke: tokens.colors.paper, strokeWidth: 2 }}
-                  />
-                ))}
-                {/* Direct end-labels at the last timestamp of each line. */}
-                {topGenres.map((g, i) => (
-                  <LabelList
-                    key={`end-label-${g.genre}`}
-                    dataKey={g.genre}
-                    position="right"
-                    offset={10}
-                    formatter={(v: number) => formatCompact(v)}
-                    fill={GENRE_HUES[i % GENRE_HUES.length]}
-                    fontSize={11}
-                  />
-                ))}
-              </LineChart>
-            </ResponsiveContainer>
-          )}
-        </div>
-      ) : (
-        <div className="p-4 text-ink-faint">Loading line chart data…</div>
-      )}
-
-      {/* 2. Stacked Area Chart: Genre accumulation over time */}
-      {areaChartData.length > 0 ? (
-        <div className="p-4 border-hairline border-rule-strong bg-paper">
-          <h3 className="mb-2 text-data font-semibold text-ink">
-            Genre accumulation over time
-          </h3>
-          <p className="text-ink-faint text-xs">
-            Stacked area showing cumulative genre players per timestamp. Each
-            color represents a genre from the top-{MAX_SERIES} set; remaining
-            genres fold into Other.
+      <div className="border border-hairline border-rule-strong bg-paper p-4">
+        <h3 className="text-data font-semibold text-ink">Genre popularity over time</h3>
+        <p className="mb-2 text-xs text-ink-faint">
+          Concurrent players per genre at each scrape pass, {rangeLabel.toLowerCase()} window. Top{" "}
+          {MAX_SERIES} genres shown; the tail folds into Other.
+        </p>
+        {series.length === 0 || chartData.length === 0 ? (
+          <p className="p-6 text-ink-faint">
+            No trend data available for the {rangeLabel} window.
           </p>
+        ) : (
           <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
-            <AreaChart
-              data={areaChartData}
-              margin={{ top: 24, right: 40, bottom: 4, left: 8 }}
-            >
+            <LineChart data={chartData} margin={{ top: 24, right: 110, bottom: 4, left: 8 }}>
               <CartesianGrid stroke={tokens.colors.rule} vertical={false} />
               <XAxis
                 dataKey="t"
                 type="number"
+                scale="time"
                 domain={["dataMin", "dataMax"]}
-                tickFormatter={(v: number) =>
-                  new Date(v).toLocaleDateString("en-US", {
-                    month: "short",
-                    day: "numeric",
-                    timeZone: "UTC",
-                  })}
+                tickFormatter={formatAxisDate}
                 stroke={tokens.colors.ruleStrong}
                 tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
                 tickLine={false}
@@ -321,138 +245,187 @@ export function GenreEndpointCharts({ range }: { range: HistoryRangeKey }) {
                 tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
                 tickLine={false}
               />
-              <RechartsTooltip content={
-                <div className="border-hairline border-rule-strong bg-ground px-2.5 py-1.5 font-mono text-data shadow">
-                  <div className="text-ink-soft">timestamp</div>
-                  <div className="mt-1 font-semibold tabular-nums text-ink">{/* value */}</div>
-                </div>
-              } />
-              {/* Area layers for each top genre */}
-              {topGenres.map((g, i) => (
-                <Area
-                  key={g.genre}
+              <RechartsTooltip content={<TrendTooltip />} />
+              <Legend verticalAlign="top" align="right" height={36} />
+              {series.map((s) => (
+                <Line
+                  key={s.key}
                   type="monotone"
-                  dataKey={g.genre}
-                  fill={GENRE_HUES[i % GENRE_HUES.length]}
-                  stroke={GENRE_HUES[i % GENRE_HUES.length]}
+                  dataKey={s.key}
+                  stroke={s.color}
+                  strokeWidth={2}
+                  dot={false}
+                  activeDot={{ r: 5, stroke: tokens.colors.paper, strokeWidth: 2 }}
+                />
+              ))}
+              {/* Direct end-labels at the last timestamp of each line. */}
+              {series.map((s) => (
+                <LabelList
+                  key={`end-label-${s.key}`}
+                  dataKey={s.key}
+                  position="right"
+                  offset={10}
+                  formatter={(v: number) => formatCompact(v)}
+                  fill={s.color}
+                  fontSize={11}
+                />
+              ))}
+            </LineChart>
+          </ResponsiveContainer>
+        )}
+      </div>
+
+      {/* 2. Stacked Area Chart: Genre accumulation over time */}
+      <div className="border border-hairline border-rule-strong bg-paper p-4">
+        <h3 className="text-data font-semibold text-ink">Genre accumulation over time</h3>
+        <p className="mb-2 text-xs text-ink-faint">
+          Same per-pass totals, stacked: each band is a genre&apos;s share of players across the
+          top genres; the tail folds into Other.
+        </p>
+        {series.length === 0 || chartData.length === 0 ? (
+          <p className="p-6 text-ink-faint">
+            No accumulation data available for the {rangeLabel} window.
+          </p>
+        ) : (
+          <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
+            <AreaChart data={chartData} margin={{ top: 24, right: 40, bottom: 4, left: 8 }}>
+              <CartesianGrid stroke={tokens.colors.rule} vertical={false} />
+              <XAxis
+                dataKey="t"
+                type="number"
+                scale="time"
+                domain={["dataMin", "dataMax"]}
+                tickFormatter={formatAxisDate}
+                stroke={tokens.colors.ruleStrong}
+                tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
+                tickLine={false}
+              />
+              <YAxis
+                width={64}
+                tickFormatter={(v: number) => formatCompact(v)}
+                stroke={tokens.colors.ruleStrong}
+                tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
+                tickLine={false}
+              />
+              <RechartsTooltip content={<TrendTooltip />} />
+              <Legend verticalAlign="top" align="right" height={36} />
+              {series.map((s) => (
+                <Area
+                  key={s.key}
+                  type="monotone"
+                  dataKey={s.key}
+                  stackId="genres"
+                  fill={s.color}
+                  fillOpacity={0.35}
+                  stroke={s.color}
                   strokeWidth={1}
                 />
               ))}
-              {/* "Other" area if there are more genres */}
-              {otherGenre && (
-                <Area
-                  key="other"
-                  type="monotone"
-                  dataKey={otherGenre.genre}
-                  fill="#6b7280" /* neutral fallback */
-                  stroke="#6b7280"
-                  strokeWidth={1}
-                />
-              )}
             </AreaChart>
           </ResponsiveContainer>
-        </div>
-      ) : (
-        <div className="p-4 text-ink-faint">
-          No area chart data available for {formatRangeLabel(range)} range.
-        </div>
-      )}
+        )}
+      </div>
 
       {/* 3. Horizontal Bar Chart: Top 10 genres by total players */}
-      <div className="p-4 border-hairline border-rule-strong bg-paper">
-        <h3 className="mb-2 text-data font-semibold text-ink">
-          Top {Math.min(10, sorted.length)} genres by total players
+      <div className="border border-hairline border-rule-strong bg-paper p-4">
+        <h3 className="text-data font-semibold text-ink">
+          Top {Math.min(BAR_COUNT, barData.length)} genres by total players
         </h3>
-        <p className="text-ink-faint text-xs">
-          Horizontal bar chart ranking the top genres by total concurrent players
-          in the {formatRangeLabel(range)} window. Missing or insufficient data
-          is handled gracefully — the table below remains readable.
+        <p className="mb-2 text-xs text-ink-faint">
+          Ranked by concurrent players summed over the {rangeLabel} window
+          (deduplicated per scrape pass). Game counts are per-pass observations
+          summed across the window, not unique games.
         </p>
-        <ResponsiveContainer width="100%" height={400}>
-          <BarChart
-            data={barData}
-            margin={{ top: 20, right: 40, bottom: 60, left: 60 }}
-            layout="horizontal"
-          >
-            <CartesianGrid stroke={tokens.colors.rule} vertical={true} />
-            <YAxis
-              dataKey="genre"
-              type="category"
-              domain={barData.map((d) => d.genre)}
-              width={200}
-              stroke={tokens.colors.ruleStrong}
-              tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
-            />
-            <XAxis
-              type="number"
-              tickFormatter={(v: number) => formatCompact(v)}
-              stroke={tokens.colors.ruleStrong}
-              tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
-              tickLine={false}
-            />
-            <Bar
-              dataKey="players"
-              barSize={20}
-              radius={[4, 0, 0, 4]}
-              fill={tokens.colors.accent}
-            />
-            <LabelList
-              dataKey="players"
-              position="end"
-              formatter={(v: number) => formatCompact(v)}
-              className="fill-ink-faint"
-              fontSize={11}
-            />
-          </BarChart>
-        </ResponsiveContainer>
-
-        {/* Table view twin */}
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full text-data">
-            <thead>
-              <tr className="border-b-hairline border-rule-strong text-left text-ink-faint">
-                <th scope="col" className="px-4 py-2 font-medium">
-                  Genre
-                </th>
-                <th scope="col" className="px-4 py-2 text-right font-medium">
-                  Total players
-                </th>
-                <th scope="col" className="px-4 py-2 text-right font-medium">
-                  Games
-                </th>
-              </tr>
-            </thead>
-            <tbody className="font-mono tabular-nums">
-              {barData.map((g, i) => (
-                <tr
-                  key={g.genre}
-                  className={`border-b-hairline border-rule last:border-b-0 ${i < 3 ? "bg-paper-deep" : ""}`}
+        {barData.length === 0 ? (
+          <p className="p-6 text-ink-faint">
+            No genre totals available for the {rangeLabel} window.
+          </p>
+        ) : (
+          <>
+            <ResponsiveContainer
+              width="100%"
+              height={Math.max(200, barData.length * 36 + 40)}
+            >
+              <BarChart
+                data={barData}
+                margin={{ top: 8, right: 56, bottom: 4, left: 8 }}
+                layout="vertical"
+              >
+                <CartesianGrid stroke={tokens.colors.rule} horizontal={false} />
+                <YAxis
+                  dataKey="genre"
+                  type="category"
+                  width={140}
+                  stroke={tokens.colors.ruleStrong}
+                  tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
+                  tickLine={false}
+                />
+                <XAxis
+                  type="number"
+                  tickFormatter={(v: number) => formatCompact(v)}
+                  stroke={tokens.colors.ruleStrong}
+                  tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
+                  tickLine={false}
+                />
+                <RechartsTooltip
+                  formatter={(value: number) => [`${formatCount(value)} players`, "Total players"]}
+                />
+                <Bar
+                  dataKey="totalPlayers"
+                  barSize={20}
+                  radius={[0, 4, 4, 0]}
+                  fill={tokens.colors.accent}
                 >
-                  <td className="px-4 py-2 font-medium text-accent">
-                    {g.genre}
-                  </td>
-                  <td className="px-4 py-2 text-right font-mono tabular-nums text-ink">
-                    {formatCompact(g.players)}
-                  </td>
-                  <td className="px-4 py-2 text-right font-mono tabular-nums text-ink-soft">
-                    {g.gameCount}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                  <LabelList
+                    dataKey="totalPlayers"
+                    position="right"
+                    formatter={(v: number) => formatCompact(v)}
+                    className="fill-ink-faint"
+                    fontSize={11}
+                  />
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+
+            {/* Table twin: same numbers, accessible without hover */}
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-data">
+                <thead>
+                  <tr className="border-b border-hairline border-rule-strong text-left text-ink-faint">
+                    <th scope="col" className="px-4 py-2 font-medium">
+                      Genre
+                    </th>
+                    <th scope="col" className="px-4 py-2 text-right font-medium">
+                      Total players
+                    </th>
+                    <th scope="col" className="px-4 py-2 text-right font-medium">
+                      Game count
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="font-mono tabular-nums">
+                  {barData.map((g, i) => (
+                    <tr
+                      key={g.genre}
+                      className={`border-b border-hairline border-rule last:border-b-0 ${
+                        i < 3 ? "bg-paper-deep" : ""
+                      }`}
+                    >
+                      <td className="px-4 py-2 font-medium text-accent">{g.genre}</td>
+                      <td className="px-4 py-2 text-right tabular-nums text-ink">
+                        {formatCount(g.totalPlayers)}
+                      </td>
+                      <td className="px-4 py-2 text-right tabular-nums text-ink-soft">
+                        {formatCount(g.gameCount)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
-}
-
-/** Hook to get available range options for the UI toggle. */
-export function useGenreEndpointRanges(): {
-  ranges: Readonly<{ key: string; label: string; hours: number }[]>;
-  formatLabel: (key: string) => string;
-} {
-  const ranges = getHistoryRanges();
-  const formatLabel = (key: string) => formatRangeLabel(key);
-  return { ranges, formatLabel };
 }
