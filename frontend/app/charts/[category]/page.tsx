@@ -6,8 +6,10 @@ import { useParams } from "next/navigation";
 import {
   CHART_CATEGORIES,
   CATEGORY_LABELS,
+  HISTORY_RANGES,
   type CategorySnapshot,
   type ChartCategory,
+  type HistoryRangeKey,
   type RankedGame,
 } from "@/lib/types";
 import { getCategorySnapshot } from "@/lib/queries";
@@ -15,6 +17,7 @@ import { formatCount, formatUtcTime, isStale } from "@/lib/format";
 import { CATEGORY_HUES } from "@/lib/tokens";
 import { DeltaBadge } from "@/components/DeltaBadge";
 import { GameEnrichmentSummary } from "@/components/GameEnrichmentSummary";
+import { GenreTrendChart } from "@/components/GenreTrendChart";
 
 /**
  * One chart category's full page: a snapshot-to-snapshot entry/exit view
@@ -49,6 +52,7 @@ export default function ChartCategoryPage() {
 function ChartCategoryView({ category }: { category: ChartCategory }) {
   const [snap, setSnap] = useState<CategorySnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [historyRange, setHistoryRange] = useState<HistoryRangeKey>("1w");
 
   useEffect(() => {
     let cancelled = false;
@@ -93,7 +97,26 @@ function ChartCategoryView({ category }: { category: ChartCategory }) {
         )}
       </header>
 
+      <SnapshotSummary snapshot={snap} error={error} />
       <ChartMovement snapshot={snap} error={error} />
+
+      <section aria-labelledby="historical-context-heading" className="mb-6">
+        <header className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <h2 id="historical-context-heading" className="text-sm font-semibold uppercase tracking-wide text-ink">
+              Historical player-count context
+            </h2>
+            <p className="mt-1 text-data text-ink-soft">
+              Player counts for games in this category, grouped by genre at each scrape. This is not a
+              category score or official rank.
+            </p>
+          </div>
+          <HistoryRangeControl range={historyRange} onChange={setHistoryRange} />
+        </header>
+        <div className="bg-paper px-2 py-2">
+          <GenreTrendChart range={historyRange} category={category} />
+        </div>
+      </section>
 
       {/* Full category table: every ranked game with movement and enrichment. */}
       <section aria-labelledby="games-heading">
@@ -104,7 +127,7 @@ function ChartCategoryView({ category }: { category: ChartCategory }) {
           {snap && (
             <span className="text-data text-ink-faint">
               {snap.games.length} games
-              {snap.previousAt ? ` · vs ${formatUtcTime(snap.previousAt)} UTC` : ""}
+              {snap.previousAt ? ` · player comparison vs ${formatUtcTime(snap.previousAt)} UTC` : ""}
             </span>
           )}
         </div>
@@ -142,6 +165,94 @@ function ChartCategoryView({ category }: { category: ChartCategory }) {
           <ChartTable games={snap.games} />
         )}
       </section>
+    </div>
+  );
+}
+
+function SnapshotSummary({
+  snapshot,
+  error,
+}: {
+  snapshot: CategorySnapshot | null;
+  error: string | null;
+}) {
+  const hasComparison = Boolean(snapshot?.previousAt);
+  const entered = snapshot?.games.filter((game) => game.entered).length ?? 0;
+  const exited = snapshot?.exited.length ?? 0;
+  const continued = snapshot?.games.filter((game) => !game.entered && game.player_delta !== null) ?? [];
+  const gainedPlayers = continued.filter((game) => (game.player_delta ?? 0) > 0).length;
+  const lostPlayers = continued.filter((game) => (game.player_delta ?? 0) < 0).length;
+  const unchanged = continued.filter((game) => game.player_delta === 0).length;
+
+  return (
+    <section aria-labelledby="snapshot-summary-heading" className="mb-5">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="snapshot-summary-heading" className="text-sm font-semibold uppercase tracking-wide text-ink">
+          Snapshot summary
+        </h2>
+        <p className="text-data text-ink-faint">
+          {snapshot?.previousAt
+            ? `Compared with ${formatUtcTime(snapshot.previousAt)} UTC`
+            : snapshot?.currentAt
+            ? "No previous snapshot available"
+            : error
+            ? "Snapshot comparison unavailable"
+            : "Loading snapshot comparison"}
+        </p>
+      </div>
+      <div className="grid grid-cols-2 gap-px bg-rule-strong md:grid-cols-4">
+        <SummaryMetric label="Games in latest snapshot" value={snapshot ? String(snapshot.games.length) : "—"} />
+        <SummaryMetric label="Entered since previous" value={hasComparison ? String(entered) : "—"} />
+        <SummaryMetric label="Absent since previous" value={hasComparison ? String(exited) : "—"} />
+        <SummaryMetric
+          label="Continuing games by player-count change"
+          value={hasComparison ? `↑ ${gainedPlayers} · ↓ ${lostPlayers}` : "—"}
+          detail={hasComparison ? `games · ${unchanged} unchanged` : undefined}
+        />
+      </div>
+      <p className="mt-2 text-data text-ink-faint">
+        Category membership comes from the source chart. Positions below are sorted by player count, not
+        Roblox&apos;s official category rank; player changes compare these two snapshots only.
+      </p>
+    </section>
+  );
+}
+
+function SummaryMetric({ label, value, detail }: { label: string; value: string; detail?: string }) {
+  return (
+    <div className="min-w-0 bg-paper px-4 py-3">
+      <p className="text-data text-ink-faint">{label}</p>
+      <p className="mt-1 font-mono text-data-lg font-semibold tabular-nums text-ink">{value}</p>
+      {detail && <p className="mt-0.5 text-data text-ink-faint">{detail}</p>}
+    </div>
+  );
+}
+
+function HistoryRangeControl({
+  range,
+  onChange,
+}: {
+  range: HistoryRangeKey;
+  onChange: (range: HistoryRangeKey) => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Historical chart time range">
+      {HISTORY_RANGES.map((option) => (
+        <button
+          key={option.key}
+          type="button"
+          role="radio"
+          aria-checked={range === option.key}
+          onClick={() => onChange(option.key)}
+          className={`border-hairline px-2 py-1 text-data ${
+            range === option.key
+              ? "border-rule-strong bg-paper-deep font-semibold text-ink"
+              : "border-transparent text-ink-faint hover:text-ink"
+          }`}
+        >
+          {option.label}
+        </button>
+      ))}
     </div>
   );
 }
@@ -185,12 +296,12 @@ function ChartMovement({
     <section aria-labelledby="chart-movement-heading" className="mb-6">
       <header className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="chart-movement-heading" className="text-sm font-semibold uppercase tracking-wide text-ink">
-          Chart movement
+          Snapshot-to-snapshot movement
         </h2>
         <span className="font-mono text-data text-ink-faint">
           {snapshot?.previousAt
-            ? `Compared with ${formatUtcTime(snapshot.previousAt)} UTC`
-            : "Compared with previous snapshot"}
+            ? `Previous snapshot: ${formatUtcTime(snapshot.previousAt)} UTC`
+            : "No earlier snapshot available"}
         </span>
       </header>
 
@@ -203,10 +314,15 @@ function ChartMovement({
           A second snapshot is needed to show games entering or leaving this chart.
         </p>
       ) : (
-        <div className="grid gap-px bg-rule-strong md:grid-cols-2">
-          <MovementColumn title="Newly seen" games={entered} direction="gain" />
-          <MovementColumn title="Left the chart" games={exited} direction="loss" />
-        </div>
+        <>
+          <p className="mb-2 text-data text-ink-faint">
+            These lists show category entries and exits since the previous snapshot, not longer-term history.
+          </p>
+          <div className="grid gap-px bg-rule-strong md:grid-cols-2">
+            <MovementColumn title="Entered this snapshot" games={entered} direction="gain" />
+            <MovementColumn title="Absent from this snapshot" games={exited} direction="loss" />
+          </div>
+        </>
       )}
     </section>
   );
@@ -269,7 +385,7 @@ function ChartTable({ games }: { games: RankedGame[] }) {
         <thead>
           <tr className="border-b-hairline border-rule-strong text-left text-data uppercase tracking-wide text-ink-faint">
             <th scope="col" className="px-4 py-2 font-semibold">
-              #
+              Players rank
             </th>
             <th scope="col" className="px-4 py-2 font-semibold">
               Game
@@ -278,7 +394,7 @@ function ChartTable({ games }: { games: RankedGame[] }) {
               Players
             </th>
             <th scope="col" className="px-4 py-2 text-right font-semibold">
-              Change
+              Player Δ
             </th>
             <th scope="col" className="hidden px-4 py-2 font-semibold md:table-cell">
               Genre
