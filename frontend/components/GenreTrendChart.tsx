@@ -55,16 +55,23 @@ export function GenreTrendChart({
   const [points, setPoints] = useState<GenreTrendPoint[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showTable, setShowTable] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     const { fromUtc, toUtc } = resolveHistoryRange(range);
     let cancelled = false;
+    setPoints(null);
+    setError(null);
+    setIsLoading(true);
     getGenreTrend(fromUtc, toUtc, 5000, category)
       .then((p) => {
         if (!cancelled) setPoints(p);
       })
       .catch((err: Error) => {
         if (!cancelled) setError(err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
       });
     return () => {
       cancelled = true;
@@ -211,7 +218,13 @@ export function GenreTrendChart({
   return (
     <div className="space-y-2">
       {error ? (
-        <div className="p-6 text-data text-loss">Couldn&apos;t load genre trends.</div>
+        <div className="p-6 text-data text-loss">
+          Couldn&apos;t load genre trends: {error}
+        </div>
+      ) : isLoading ? (
+        <div className="p-6 text-data text-ink-faint" role="status">
+          Loading historical player counts…
+        </div>
       ) : empty ? (
         <div className="p-6 text-data text-ink-soft">
           No genre data in this window. Try a wider range.

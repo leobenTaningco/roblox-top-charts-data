@@ -6,6 +6,9 @@ import { HISTORY_RANGES, type HistoryRangeKey } from "../lib/types";
 import { formatCompact, formatCount, formatDelta, formatGrowthRate } from "../lib/format";
 import { tokens } from "../lib/tokens";
 import { ChartCategoryTick } from "@/components/ChartCategoryTick";
+import { ResponsiveContainer, BarChart, Bar, Cell, XAxis, YAxis, LabelList, Tooltip, CartesianGrid } from "recharts";
+import { type HistoryRangeKey } from "../lib/types";
+import { formatCount, formatDelta, formatGrowthRate } from "../lib/format";
 
 const BAR_HEIGHT = 22;
 const BAR_GAP = 6;
@@ -26,6 +29,7 @@ interface GameGrowthChartProps {
   range: HistoryRangeKey;
   growers: GameGrowthPoint[];
   losers: GameGrowthPoint[];
+  isLoading: boolean;
 }
 
 const LABELS: Record<HistoryRangeKey, string> = {
@@ -40,6 +44,7 @@ export const GameGrowthChartContainer: React.FC<GameGrowthChartProps> = ({
   range,
   growers,
   losers,
+  isLoading,
 }) => {
   const [showTable, setShowTable] = useState(false);
   // Combine growers (positive delta) and losers (negative delta) into one diverging set.
@@ -61,14 +66,6 @@ export const GameGrowthChartContainer: React.FC<GameGrowthChartProps> = ({
   const maxMagnitude = Math.max(...bars.map((b) => Math.abs(b.signed_delta)), 1);
   const chartHeight = bars.length > 0 ? bars.length * (BAR_HEIGHT + BAR_GAP) + AXIS_BAND : 200;
 
-  if (bars.length === 0) {
-    return (
-      <div className="p-4 text-ink-faint">
-        No growth data available for {LABELS[range]} range.
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-4">
       <div className="flex justify-between items-center">
@@ -78,42 +75,49 @@ export const GameGrowthChartContainer: React.FC<GameGrowthChartProps> = ({
         <button
           type="button"
           aria-pressed={showTable}
-          onClick={() => setShowTable((value) => !value)}
+          onClick={() => setShowTable((current) => !current)}
           className="text-xs underline underline-offset-2 hover:text-accent"
         >
-          {showTable ? "Chart" : "Table"}
+          {showTable ? "Show chart" : "Show table"}
         </button>
       </div>
 
-      {showTable ? (
+      {isLoading ? (
+        <div aria-live="polite" className="p-4 text-ink-faint">
+          Loading growth data…
+        </div>
+      ) : bars.length === 0 ? (
+        <div className="p-4 text-ink-faint">
+          No growth data available for {LABELS[range]} range.
+        </div>
+      ) : showTable ? (
         <div className="overflow-x-auto">
           <table className="w-full text-data">
             <thead>
               <tr className="border-b-hairline border-rule-strong text-left text-ink-faint">
-                <th scope="col" className="px-4 py-1.5 font-medium">Game</th>
-                <th scope="col" className="px-4 py-1.5 text-right font-medium">Start</th>
-                <th scope="col" className="px-4 py-1.5 text-right font-medium">End</th>
-                <th scope="col" className="px-4 py-1.5 text-right font-medium">Change</th>
-                <th scope="col" className="px-4 py-1.5 text-right font-medium">Growth</th>
+                <th scope="col" className="px-4 py-2 font-medium">Game</th>
+                <th scope="col" className="px-4 py-2 font-medium">Chart</th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">Beginning</th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">End</th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">Change</th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">Growth</th>
               </tr>
             </thead>
-            <tbody>
-              {bars.map((bar) => (
-                <tr key={bar.universe_id} className="border-b-hairline border-rule last:border-b-0">
-                  <td title={bar.game_name} className="max-w-[24rem] truncate px-4 py-1.5 text-ink">
-                    {bar.game_name}
+            <tbody className="font-mono tabular-nums">
+              {bars.map((game) => (
+                <tr
+                  key={game.universe_id}
+                  className="border-b-hairline border-rule last:border-b-0"
+                >
+                  <td className="px-4 py-2 font-sans text-ink">{game.game_name}</td>
+                  <td className="px-4 py-2 font-sans text-ink-soft">{game.category}</td>
+                  <td className="px-4 py-2 text-right">{formatCount(game.first_players)}</td>
+                  <td className="px-4 py-2 text-right">{formatCount(game.last_players)}</td>
+                  <td className={`px-4 py-2 text-right ${game.player_delta > 0 ? "text-gain" : "text-loss"}`}>
+                    {game.player_delta > 0 ? "Gain " : "Loss "}{formatDelta(game.player_delta)}
                   </td>
-                  <td className="px-4 py-1.5 text-right font-mono tabular-nums text-ink-soft">
-                    {formatCount(bar.first_players)}
-                  </td>
-                  <td className="px-4 py-1.5 text-right font-mono tabular-nums text-ink">
-                    {formatCount(bar.last_players)}
-                  </td>
-                  <td className="px-4 py-1.5 text-right font-mono tabular-nums text-ink">
-                    {formatDelta(bar.player_delta)}
-                  </td>
-                  <td className="px-4 py-1.5 text-right font-mono tabular-nums text-ink">
-                    {formatGrowthRate(bar.growth_rate)}
+                  <td className={`px-4 py-2 text-right ${game.growth_rate !== null && game.growth_rate > 0 ? "text-gain" : "text-loss"}`}>
+                    {formatGrowthRate(game.growth_rate)}
                   </td>
                 </tr>
               ))}
@@ -121,39 +125,50 @@ export const GameGrowthChartContainer: React.FC<GameGrowthChartProps> = ({
           </table>
         </div>
       ) : (
-        <ResponsiveContainer width="100%" height={chartHeight}>
-          <BarChart layout="vertical" data={bars} margin={CHART_MARGIN}>
-            <CartesianGrid stroke={tokens.colors.rule} vertical={false} />
-            <YAxis
-              type="category"
-              dataKey="name"
-              width={130}
-              tick={<ChartCategoryTick maxLength={18} />}
-              tickLine={false}
-              axisLine={{ stroke: tokens.colors.ruleStrong }}
-            />
-            <XAxis
-              type="number"
-              domain={[-maxMagnitude, maxMagnitude]}
-              tickFormatter={(value: number) => formatCompact(value)}
-              tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
-              tickLine={false}
-              axisLine={{ stroke: tokens.colors.ruleStrong }}
-            />
-            <Tooltip content={<GameGrowthTooltip />} cursor={{ fill: tokens.colors.paperDeep }} />
-            <Bar dataKey="signed_delta" barSize={BAR_HEIGHT} radius={[0, 2, 2, 0]}>
-              {bars.map((bar) => (
-                <Cell key={`cell-${bar.universe_id}`} fill={bar.fill} />
-              ))}
-            </Bar>
-          </BarChart>
-        </ResponsiveContainer>
-      )}
+        <>
+          <ResponsiveContainer width="100%" height={chartHeight}>
+            <BarChart
+              layout="vertical"
+              data={bars}
+              margin={CHART_MARGIN}
+            >
+              <CartesianGrid stroke="#23282a" vertical={false} className="stroke-ink-faint" />
+              <YAxis
+                type="category"
+                dataKey="name"
+                width={130}
+                className="tick:font-medium tick:text-[11px] fill-ink-faint"
+              />
+              <XAxis
+                type="number"
+                domain={[-maxMagnitude, maxMagnitude]}
+                tickLine={false}
+                className="tick:text-[11px] fill-ink-faint"
+              />
+              <LabelList
+                dataKey="name"
+                position="right"
+                formatter={() => ""}
+                className="fill-ink-faint"
+                fontSize={11}
+              />
+              <Tooltip
+                labelFormatter={(value: any) => `${value > 0 ? "+" : ""}${value} players`}
+              />
+              <Bar dataKey="signed_delta" barSize={BAR_HEIGHT} radius={[0, 2, 2, 0]}>
+                {bars.map((bar) => (
+                  <Cell key={`cell-${bar.universe_id}`} fill={bar.fill} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
 
-      <div className="text-xs text-ink-faint flex justify-between gap-4">
-        <span className="text-[#4cc38a]">▲ gaining players</span>
-        <span className="text-[#ef7a6d]">▼ losing players</span>
-      </div>
+          <div className="text-xs text-ink-faint flex justify-between gap-4">
+            <span className="text-[#4cc38a]">▲ gaining players</span>
+            <span className="text-[#ef7a6d]">▼ losing players</span>
+          </div>
+        </>
+      )}
     </div>
   );
 };

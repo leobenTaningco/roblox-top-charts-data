@@ -1,5 +1,10 @@
 import { supabase } from "./supabase";
-import { HISTORY_RANGES, type HistoryRangeKey } from "./types";
+import {
+  normalizeGameSearchQuery,
+  rankGameSearchResults,
+  type GameSearchResult,
+} from "./game-search";
+import { CHART_CATEGORIES, HISTORY_RANGES, type HistoryRangeKey } from "./types";
 import type {
   CategorySnapshot,
   ChartCategory,
@@ -40,6 +45,52 @@ export async function getLatestSnapshots(): Promise<Record<string, SnapshotInfo>
     result[category] = { scraped_at: scrapedAt, row_count: counts.get(scrapedAt) ?? 0 };
   }
   return result;
+}
+
+/** Search only the latest snapshot in each chart category, not repeated history rows. */
+export async function searchGames(query: string, limit = 8): Promise<GameSearchResult[]> {
+  const normalizedQuery = normalizeGameSearchQuery(query);
+  if (normalizedQuery.length < 2 || limit <= 0) return [];
+
+  const pattern = `%${normalizedQuery.replace(/[\\%_]/g, "\\$&")}%`;
+  const snapshots = await Promise.all(
+    CHART_CATEGORIES.map(async (category) => {
+      const { data, error } = await supabase
+        .from("game_stats")
+        .select("scraped_at")
+        .eq("chart_category", category)
+        .order("scraped_at", { ascending: false })
+        .limit(1);
+
+      if (error) throw error;
+      return {
+        category,
+        scrapedAt: (data?.[0] as { scraped_at: string } | undefined)?.scraped_at,
+      };
+    }),
+  );
+  const categoryResults = await Promise.all(
+    snapshots
+      .filter(
+        (snapshot): snapshot is { category: (typeof CHART_CATEGORIES)[number]; scrapedAt: string } =>
+          Boolean(snapshot.scrapedAt),
+      )
+      .map(async ({ category, scrapedAt }) => {
+        const { data, error } = await supabase
+          .from("game_stats")
+          .select("universe_id, game_name, current_player_count, scraped_at")
+          .eq("chart_category", category)
+          .eq("scraped_at", scrapedAt)
+          .ilike("game_name", pattern)
+          .order("current_player_count", { ascending: false })
+          .limit(20);
+
+        if (error) throw error;
+        return (data ?? []) as GameSearchResult[];
+      }),
+  );
+
+  return rankGameSearchResults(categoryResults.flat(), normalizedQuery, Math.min(limit, 20));
 }
 
 /** Snapshot timestamps for one category within a window (for range options and stamps). */
@@ -672,9 +723,12 @@ export interface GameGrowth {
 /** Growth result for one genre across all chart categories. */
 export interface GenreGrowth {
   genre_l1: string;
+  first_players: number;
+  last_players: number;
   total_delta: number; // signed player delta across all deduped games in this genre
   game_count: number;  // unique deduped games contributing
   avg_growth_rate: number | null; // signed % average across deduped games
+  growth_rate: number | null; // signed % change in total players, null when first_players === 0
 }
 
 /** Alias for GenreGrowth — kept for backward compatibility. */
@@ -812,10 +866,23 @@ export async function getGameGrowth(
     }));
 
   // 5. Per-genre aggregation (deduped games only).
-  const genreMap = new Map<string, { totalDelta: number; gameCount: number }>();
+  const genreMap = new Map<string, {
+    firstPlayers: number;
+    lastPlayers: number;
+    totalDelta: number;
+    gameCount: number;
+  }>();
   for (const g of scored) {
     const genre = g.genre_l1 || "Uncategorized";
-    const cur = genreMap.get(genre) || { totalDelta: 0, gameCount: 0 };
+    const game = gameMap.get(g.universe_id)!;
+    const cur = genreMap.get(genre) || {
+      firstPlayers: 0,
+      lastPlayers: 0,
+      totalDelta: 0,
+      gameCount: 0,
+    };
+    cur.firstPlayers += game.firstPlayers;
+    cur.lastPlayers += game.lastPlayers;
     cur.totalDelta += g.player_delta;
     cur.gameCount += 1;
     genreMap.set(genre, cur);
@@ -826,9 +893,14 @@ export async function getGameGrowth(
     const avgGrowth = stats.gameCount > 0 ? Math.round((stats.totalDelta / stats.gameCount) * 1000) / 10 : null;
     byGenre.push({
       genre_l1,
+      first_players: stats.firstPlayers,
+      last_players: stats.lastPlayers,
       total_delta: stats.totalDelta,
       game_count: stats.gameCount,
       avg_growth_rate: avgGrowth,
+      growth_rate: stats.firstPlayers === 0
+        ? null
+        : Math.round((stats.totalDelta / stats.firstPlayers) * 1000) / 10,
     });
   }
 

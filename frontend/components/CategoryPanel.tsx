@@ -187,11 +187,7 @@ function PanelEmpty({ category }: { category: ChartCategory }) {
         No {CATEGORY_LABELS[category]} data yet.
       </p>
       <p className="mt-1 text-data text-ink-soft">
-        This category has no snapshots in the archive. Check{" "}
-        <Link href="/data" className="text-accent underline">
-          Data coverage
-        </Link>
-        .
+        This category has no snapshots in the archive.
       </p>
     </div>
   );

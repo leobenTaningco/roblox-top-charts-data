@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getGenreStats } from "./queries";
+import { getGameGrowth, getGenreStats } from "./queries";
 
 const mockState = vi.hoisted(() => ({
   rows: [] as Array<Record<string, unknown>>,
@@ -108,5 +108,56 @@ describe("getGenreStats — hypothetical data", () => {
     const result = await getGenreStats("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z");
 
     expect(result).toEqual([{ genre: "Action", totalPlayers: 40, gameCount: 4 }]);
+  });
+
+  it("returns deduplicated game endpoints and genre totals from the growth calculation", async () => {
+    mockState.rows.push(
+      { universe_id: 1, chart_category: "top-trending", game_name: "Gainer", genre_l1: "Action", current_player_count: 10, scraped_at: "2026-01-01T00:00:00Z" },
+      { universe_id: 1, chart_category: "top-playing-now", game_name: "Gainer", genre_l1: "Action", current_player_count: 10, scraped_at: "2026-01-01T00:00:00Z" },
+      { universe_id: 1, chart_category: "top-trending", game_name: "Gainer", genre_l1: "Action", current_player_count: 15, scraped_at: "2026-01-01T01:00:00Z" },
+      { universe_id: 1, chart_category: "top-playing-now", game_name: "Gainer", genre_l1: "Action", current_player_count: 15, scraped_at: "2026-01-01T01:00:00Z" },
+      { universe_id: 2, chart_category: "top-playing-now", game_name: "Loser", genre_l1: "Action", current_player_count: 20, scraped_at: "2026-01-01T00:00:00Z" },
+      { universe_id: 2, chart_category: "top-playing-now", game_name: "Loser", genre_l1: "Action", current_player_count: 10, scraped_at: "2026-01-01T01:00:00Z" },
+      { universe_id: 3, chart_category: "top-earning", game_name: "New game", genre_l1: "Action", current_player_count: 0, scraped_at: "2026-01-01T00:00:00Z" },
+      { universe_id: 3, chart_category: "top-earning", game_name: "New game", genre_l1: "Action", current_player_count: 5, scraped_at: "2026-01-01T01:00:00Z" },
+      { universe_id: 4, chart_category: "top-earning", game_name: "New genre game", genre_l1: "New genre", current_player_count: 0, scraped_at: "2026-01-01T00:00:00Z" },
+      { universe_id: 4, chart_category: "top-earning", game_name: "New genre game", genre_l1: "New genre", current_player_count: 5, scraped_at: "2026-01-01T01:00:00Z" },
+    );
+
+    const result = await getGameGrowth("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z");
+
+    expect(result.growers).toContainEqual(expect.objectContaining({
+      universe_id: 1,
+      first_players: 10,
+      last_players: 15,
+      player_delta: 5,
+      growth_rate: 50,
+    }));
+    expect(result.losers).toContainEqual(expect.objectContaining({
+      universe_id: 2,
+      first_players: 20,
+      last_players: 10,
+      player_delta: -10,
+      growth_rate: -50,
+    }));
+    expect(result.byGenre).toContainEqual(expect.objectContaining({
+      genre_l1: "Action",
+      first_players: 30,
+      last_players: 30,
+      total_delta: 0,
+      growth_rate: 0,
+    }));
+    expect(result.byGenre).toContainEqual(expect.objectContaining({
+      genre_l1: "New genre",
+      first_players: 0,
+      last_players: 5,
+      total_delta: 5,
+      growth_rate: null,
+    }));
+  });
+
+  it("returns empty growth datasets when no snapshots exist", async () => {
+    const result = await getGameGrowth("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z");
+    expect(result).toEqual({ growers: [], losers: [], byGenre: [] });
   });
 });

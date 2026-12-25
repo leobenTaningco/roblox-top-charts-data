@@ -121,11 +121,7 @@ export default function GameDetailPage() {
         <div className="border-hairline border-rule-strong bg-paper p-6">
           <p className="text-data-lg font-medium text-ink">No data for this game.</p>
           <p className="mt-1 text-data text-ink-soft">
-            It has no snapshots in the archive yet. Check{" "}
-            <Link href="/data" className="text-accent underline">
-              Data coverage
-            </Link>
-            .
+            It has no snapshots in the archive yet.
           </p>
         </div>
       ) : (

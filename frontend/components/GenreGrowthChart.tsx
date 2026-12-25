@@ -6,6 +6,9 @@ import { type HistoryRangeKey } from "../lib/types";
 import { formatCompact, formatCount, formatDelta, formatGrowthRate } from "../lib/format";
 import { tokens } from "../lib/tokens";
 import { ChartCategoryTick } from "@/components/ChartCategoryTick";
+import { ResponsiveContainer, BarChart, Bar, Cell, XAxis, YAxis, LabelList, Tooltip, CartesianGrid } from "recharts";
+import { type HistoryRangeKey } from "../lib/types";
+import { formatCount, formatDelta, formatGrowthRate } from "../lib/format";
 
 const BAR_HEIGHT = 22;
 const BAR_GAP = 6;
@@ -14,14 +17,18 @@ const CHART_MARGIN = { top: 16, right: 48, bottom: 16, left: 60 };
 
 export interface GenreGrowthPoint {
   genre_l1: string;
+  first_players: number;
+  last_players: number;
   total_delta: number;
   game_count: number;
   avg_growth_rate: number | null;
+  growth_rate: number | null;
 }
 
 interface GenreGrowthChartProps {
   range: HistoryRangeKey;
   byGenre: GenreGrowthPoint[];
+  isLoading: boolean;
 }
 
 const LABELS: Record<HistoryRangeKey, string> = {
@@ -35,6 +42,7 @@ const LABELS: Record<HistoryRangeKey, string> = {
 export const GenreGrowthChartContainer: React.FC<GenreGrowthChartProps> = ({
   range,
   byGenre,
+  isLoading,
 }) => {
   const [showTable, setShowTable] = useState(false);
   // Sort by total_delta desc so biggest movers come first.
@@ -42,14 +50,6 @@ export const GenreGrowthChartContainer: React.FC<GenreGrowthChartProps> = ({
 
   const maxMagnitude = Math.max(...sorted.map((g) => Math.abs(g.total_delta)), 1);
   const chartHeight = sorted.length > 0 ? sorted.length * (BAR_HEIGHT + BAR_GAP) + AXIS_BAND : 200;
-
-  if (sorted.length === 0) {
-    return (
-      <div className="p-4 text-ink-faint">
-        No genre growth data available for {LABELS[range]} range.
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-4">
@@ -60,36 +60,47 @@ export const GenreGrowthChartContainer: React.FC<GenreGrowthChartProps> = ({
         <button
           type="button"
           aria-pressed={showTable}
-          onClick={() => setShowTable((value) => !value)}
+          onClick={() => setShowTable((current) => !current)}
           className="text-xs underline underline-offset-2 hover:text-accent"
         >
-          {showTable ? "Chart" : "Table"}
+          {showTable ? "Show chart" : "Show table"}
         </button>
       </div>
 
-      {showTable ? (
+      {isLoading ? (
+        <div aria-live="polite" className="p-4 text-ink-faint">
+          Loading growth data…
+        </div>
+      ) : sorted.length === 0 ? (
+        <div className="p-4 text-ink-faint">
+          No genre growth data available for {LABELS[range]} range.
+        </div>
+      ) : showTable ? (
         <div className="overflow-x-auto">
           <table className="w-full text-data">
             <thead>
               <tr className="border-b-hairline border-rule-strong text-left text-ink-faint">
-                <th scope="col" className="px-4 py-1.5 font-medium">Genre</th>
-                <th scope="col" className="px-4 py-1.5 text-right font-medium">Player change</th>
-                <th scope="col" className="px-4 py-1.5 text-right font-medium">Games</th>
-                <th scope="col" className="px-4 py-1.5 text-right font-medium">Avg. growth</th>
+                <th scope="col" className="px-4 py-2 font-medium">Genre</th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">Beginning</th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">End</th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">Change</th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">Growth</th>
               </tr>
             </thead>
-            <tbody>
-              {sorted.map((entry) => (
-                <tr key={entry.genre_l1} className="border-b-hairline border-rule last:border-b-0">
-                  <td title={entry.genre_l1} className="px-4 py-1.5 text-ink">{entry.genre_l1}</td>
-                  <td className="px-4 py-1.5 text-right font-mono tabular-nums text-ink">
-                    {formatDelta(entry.total_delta)}
+            <tbody className="font-mono tabular-nums">
+              {sorted.map((genre) => (
+                <tr
+                  key={genre.genre_l1}
+                  className="border-b-hairline border-rule last:border-b-0"
+                >
+                  <td className="px-4 py-2 font-sans text-ink">{genre.genre_l1}</td>
+                  <td className="px-4 py-2 text-right">{formatCount(genre.first_players)}</td>
+                  <td className="px-4 py-2 text-right">{formatCount(genre.last_players)}</td>
+                  <td className={`px-4 py-2 text-right ${genre.total_delta > 0 ? "text-gain" : genre.total_delta < 0 ? "text-loss" : "text-ink-soft"}`}>
+                    {genre.total_delta > 0 ? "Gain " : genre.total_delta < 0 ? "Loss " : "No change "}{formatDelta(genre.total_delta)}
                   </td>
-                  <td className="px-4 py-1.5 text-right font-mono tabular-nums text-ink-soft">
-                    {formatCount(entry.game_count)}
-                  </td>
-                  <td className="px-4 py-1.5 text-right font-mono tabular-nums text-ink">
-                    {formatGrowthRate(entry.avg_growth_rate)}
+                  <td className={`px-4 py-2 text-right ${genre.growth_rate === null ? "text-ink-soft" : genre.growth_rate > 0 ? "text-gain" : genre.growth_rate < 0 ? "text-loss" : "text-ink-soft"}`}>
+                    {formatGrowthRate(genre.growth_rate)}
                   </td>
                 </tr>
               ))}
@@ -129,10 +140,12 @@ export const GenreGrowthChartContainer: React.FC<GenreGrowthChartProps> = ({
         </ResponsiveContainer>
       )}
 
-      <div className="text-xs text-ink-faint flex justify-between gap-4">
-        <span className="text-[#4cc38a]">▲ gain</span>
-        <span className="text-[#ef7a6d]">▼ loss</span>
-      </div>
+          <div className="text-xs text-ink-faint flex justify-between gap-4">
+            <span className="text-[#4cc38a]">▲ gain</span>
+            <span className="text-[#ef7a6d]">▼ loss</span>
+          </div>
+        </>
+      )}
     </div>
   );
 };
