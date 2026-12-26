@@ -11,6 +11,7 @@ import { gameSearchHref, normalizeGameSearchQuery, type GameSearchResult } from 
 const NAV_ITEMS = [
   { href: "/", label: "Overview" },
   { href: "/genres", label: "Genres" },
+  { href: "/opportunities", label: "Opportunities" },
   { href: "/growth", label: "Growth" },
 ];
 

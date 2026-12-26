@@ -284,6 +284,260 @@ export interface GenreStat {
   total_downvotes: number;
 }
 
+export type GenreOpportunityGrowthStatus =
+  | "available"
+  | "no-baseline"
+  | "no-interval"
+  | "small-sample"
+  | "zero-market-baseline"
+  | "zero-genre-baseline";
+
+export interface GenreOpportunity {
+  genre: string;
+  game_count: number;
+  total_players: number;
+  median_players: number;
+  paired_game_count: number;
+  /** Genre growth minus tracked-market growth, in percentage points. */
+  relative_growth_pp: number | null;
+  growth_status: GenreOpportunityGrowthStatus;
+}
+
+export interface GenreOpportunityMatrix {
+  current_at: string | null;
+  baseline_at: string | null;
+  genres: GenreOpportunity[];
+}
+
+type GenreOpportunityRow = Pick<
+  GameStatRow,
+  "universe_id" | "chart_category" | "genre_l1" | "current_player_count" | "scraped_at"
+>;
+
+const MIN_PAIRED_GAMES_FOR_GROWTH = 5;
+const CATEGORY_PRIORITY = new Map(CHART_CATEGORIES.map((category, index) => [category, index]));
+
+/**
+ * Compare the latest shared category snapshots at the ends of a history window.
+ * All demand dimensions use the current snapshot; growth uses only games present
+ * in both snapshots, grouped by their current-snapshot genre.
+ */
+export async function getGenreOpportunityMatrix(
+  fromUtc: string,
+  toUtc: string,
+): Promise<GenreOpportunityMatrix> {
+  const [currentAt, baselineAt] = await Promise.all([
+    findLatestSharedSnapshotAtOrBefore(toUtc),
+    findLatestSharedSnapshotAtOrBefore(fromUtc),
+  ]);
+  const [currentRows, baselineRows] = await Promise.all([
+    currentAt ? fetchOpportunitySnapshotRows(currentAt) : Promise.resolve([]),
+    baselineAt ? fetchOpportunitySnapshotRows(baselineAt) : Promise.resolve(null),
+  ]);
+
+  return aggregateGenreOpportunityMatrix(currentRows, baselineRows, currentAt, baselineAt);
+}
+
+/** Aggregate one shared snapshot pair using one canonical row per universe ID. */
+export function aggregateGenreOpportunityMatrix(
+  currentRows: GenreOpportunityRow[],
+  baselineRows: GenreOpportunityRow[] | null,
+  currentAt: string | null,
+  baselineAt: string | null,
+): GenreOpportunityMatrix {
+  const currentGames = deduplicateOpportunityGames(currentRows);
+  const baselineGames = baselineRows ? deduplicateOpportunityGames(baselineRows) : null;
+  const pairedGames = new Map<number, { current: GenreOpportunityRow; baseline: GenreOpportunityRow }>();
+
+  if (baselineGames) {
+    for (const [universeId, current] of currentGames) {
+      const baseline = baselineGames.get(universeId);
+      if (baseline) pairedGames.set(universeId, { current, baseline });
+    }
+  }
+
+  const marketBaseline = [...pairedGames.values()].reduce(
+    (sum, game) => sum + game.baseline.current_player_count,
+    0,
+  );
+  const marketCurrent = [...pairedGames.values()].reduce(
+    (sum, game) => sum + game.current.current_player_count,
+    0,
+  );
+  const sharedInterval =
+    currentAt !== null &&
+    baselineAt !== null &&
+    Date.parse(currentAt) !== Date.parse(baselineAt);
+  const marketGrowth =
+    sharedInterval && marketBaseline > 0
+      ? ((marketCurrent - marketBaseline) / marketBaseline) * 100
+      : null;
+
+  const currentByGenre = new Map<string, GenreOpportunityRow[]>();
+  for (const game of currentGames.values()) {
+    const genre = normalizeOpportunityGenre(game.genre_l1);
+    const games = currentByGenre.get(genre) ?? [];
+    games.push(game);
+    currentByGenre.set(genre, games);
+  }
+
+  const pairedByGenre = new Map<
+    string,
+    Array<{ current: GenreOpportunityRow; baseline: GenreOpportunityRow }>
+  >();
+  for (const game of pairedGames.values()) {
+    const genre = normalizeOpportunityGenre(game.current.genre_l1);
+    const games = pairedByGenre.get(genre) ?? [];
+    games.push(game);
+    pairedByGenre.set(genre, games);
+  }
+
+  const genres = [...currentByGenre.entries()].map(([genre, games]): GenreOpportunity => {
+    const players = games.map((game) => game.current_player_count);
+    const paired = pairedByGenre.get(genre) ?? [];
+    const genreBaseline = paired.reduce((sum, game) => sum + game.baseline.current_player_count, 0);
+    const genreCurrent = paired.reduce((sum, game) => sum + game.current.current_player_count, 0);
+
+    let growthStatus: GenreOpportunityGrowthStatus = "available";
+    let relativeGrowth: number | null = null;
+    if (!baselineRows || !baselineAt || !currentAt) {
+      growthStatus = "no-baseline";
+    } else if (Date.parse(currentAt) === Date.parse(baselineAt)) {
+      growthStatus = "no-interval";
+    } else if (paired.length < MIN_PAIRED_GAMES_FOR_GROWTH) {
+      growthStatus = "small-sample";
+    } else if (marketBaseline === 0 || marketGrowth === null) {
+      growthStatus = "zero-market-baseline";
+    } else if (genreBaseline === 0) {
+      growthStatus = "zero-genre-baseline";
+    } else {
+      const genreGrowth = ((genreCurrent - genreBaseline) / genreBaseline) * 100;
+      relativeGrowth = genreGrowth - marketGrowth;
+    }
+
+    return {
+      genre,
+      game_count: games.length,
+      total_players: players.reduce((sum, count) => sum + count, 0),
+      median_players: median(players),
+      paired_game_count: paired.length,
+      relative_growth_pp: relativeGrowth,
+      growth_status: growthStatus,
+    };
+  });
+
+  genres.sort((a, b) => b.total_players - a.total_players || a.genre.localeCompare(b.genre));
+  return { current_at: currentAt, baseline_at: baselineAt, genres };
+}
+
+function deduplicateOpportunityGames(rows: GenreOpportunityRow[]): Map<number, GenreOpportunityRow> {
+  const games = new Map<number, GenreOpportunityRow>();
+  for (const row of rows) {
+    const existing = games.get(row.universe_id);
+    if (!existing || compareOpportunityRows(row, existing) < 0) {
+      games.set(row.universe_id, row);
+    }
+  }
+  return games;
+}
+
+function compareOpportunityRows(a: GenreOpportunityRow, b: GenreOpportunityRow): number {
+  if (a.current_player_count !== b.current_player_count) {
+    return b.current_player_count - a.current_player_count;
+  }
+  const priorityA = CATEGORY_PRIORITY.get(a.chart_category as (typeof CHART_CATEGORIES)[number]) ?? Infinity;
+  const priorityB = CATEGORY_PRIORITY.get(b.chart_category as (typeof CHART_CATEGORIES)[number]) ?? Infinity;
+  return priorityA - priorityB || a.chart_category.localeCompare(b.chart_category);
+}
+
+function normalizeOpportunityGenre(genre: string | null): string {
+  return genre?.trim() || "Uncategorized";
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? (sorted[middle - 1] + sorted[middle]) / 2
+    : sorted[middle];
+}
+
+async function findLatestSharedSnapshotAtOrBefore(cutoff: string): Promise<string | null> {
+  const timestamps = new Map<string, string | null>(
+    await Promise.all(
+      CHART_CATEGORIES.map(async (category) => [
+        category,
+        await latestCategorySnapshotAtOrBefore(category, cutoff),
+      ] as const),
+    ),
+  );
+  if ([...timestamps.values()].some((timestamp) => timestamp === null)) return null;
+
+  while (true) {
+    const available = [...timestamps.values()].filter((timestamp): timestamp is string => timestamp !== null);
+    const earliestTime = Math.min(...available.map((timestamp) => Date.parse(timestamp)));
+    const candidate = available.find((timestamp) => Date.parse(timestamp) === earliestTime)!;
+    const categoriesAhead = [...timestamps.entries()]
+      .filter(([, timestamp]) => timestamp !== null && Date.parse(timestamp) > earliestTime)
+      .map(([category]) => category);
+    if (categoriesAhead.length === 0) return candidate;
+
+    const previous = await Promise.all(
+      categoriesAhead.map(async (category) => [
+        category,
+        await latestCategorySnapshotBefore(category, candidate),
+      ] as const),
+    );
+    if (previous.some(([, timestamp]) => timestamp === null)) return null;
+    for (const [category, timestamp] of previous) timestamps.set(category, timestamp);
+  }
+}
+
+async function latestCategorySnapshotAtOrBefore(category: string, cutoff: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("game_stats")
+    .select("scraped_at")
+    .eq("chart_category", category)
+    .lte("scraped_at", cutoff)
+    .order("scraped_at", { ascending: false })
+    .limit(1);
+  if (error) throw error;
+  return (data as { scraped_at: string }[] | null)?.[0]?.scraped_at ?? null;
+}
+
+async function latestCategorySnapshotBefore(category: string, cutoff: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("game_stats")
+    .select("scraped_at")
+    .eq("chart_category", category)
+    .lt("scraped_at", cutoff)
+    .order("scraped_at", { ascending: false })
+    .limit(1);
+  if (error) throw error;
+  return (data as { scraped_at: string }[] | null)?.[0]?.scraped_at ?? null;
+}
+
+async function fetchOpportunitySnapshotRows(scrapedAt: string): Promise<GameStatRow[]> {
+  const rows: GameStatRow[] = [];
+  let page = 0;
+  while (true) {
+    const { data, error } = await supabase
+      .from("game_stats")
+      .select(
+        "universe_id, chart_category, game_name, current_player_count, total_upvotes, total_downvotes, content_maturity, genre_l1, scraped_at",
+      )
+      .eq("scraped_at", scrapedAt)
+      .order("universe_id", { ascending: true })
+      .range(page * 5000, page * 5000 + 4999);
+    if (error) throw error;
+    const batch = (data ?? []) as GameStatRow[];
+    rows.push(...batch);
+    if (batch.length < 5000) break;
+    page += 1;
+  }
+  return rows;
+}
+
 /** One point in a genre trend chart: a scrape pass with total players and game count for a genre. */
 export interface GenreTrendPoint {
   scraped_at: string;
