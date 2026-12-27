@@ -1,8 +1,8 @@
 # Roblox Analytics Dashboard: Approved Product Specification and Design Rationale
 
 **Review date:** 2026-12-26
-**Status:** Approved product direction; implementation remains pending separate authorization.
-**Scope:** Product, visualization, and interaction requirements plus their research rationale. No application, database, or scraper changes were made.
+**Status:** Approved specification; frontend redesign implemented and merged in [PR #21](https://github.com/leobenTaningco/roblox-top-charts-data/pull/21) on 2026-12-27.
+**Scope:** Product, visualization, and interaction requirements plus their research rationale. The implementation was frontend-only; no database, scraper, ingestion, or backend changes were made. See `PRODUCT.md` for delivery details and follow-up decisions.
 
 ## Approved product specification
 
@@ -110,7 +110,7 @@ This specification is the source of truth for the dashboard's approved product a
 4. **Connected research:** add game presence history, peer comparisons, and shareable filters/ranges only after the core comparisons are trustworthy.
 5. **Validation:** test representative developer tasks, partial/missing snapshots, small and large baselines, multi-category games, mobile/keyboard access, and query behavior.
 
-This is an approved product direction, not implementation authorization. Confirm the specific implementation scope before changing the application or data pipeline.
+The approved frontend redesign has been implemented. This specification remains the source of truth for intended dashboard behavior; it does not authorize database, scraper, ingestion, or backend changes.
 
 ### Remaining product decisions
 
