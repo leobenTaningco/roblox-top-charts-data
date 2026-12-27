@@ -20,7 +20,22 @@ A historical analytics dashboard for Roblox chart data. Roblox's own charts page
 
 ## Approved Dashboard Experience Specification
 
-The approved product and UI redesign direction is documented in [DASHBOARD_REDESIGN_CRITIQUE_AND_STRATEGY.md](DASHBOARD_REDESIGN_CRITIQUE_AND_STRATEGY.md). That document is the source of truth for dashboard philosophy, information architecture, visualization, interaction, exclusions, and acceptance criteria. This file remains the source of product context and data facts; `AGENTS.md` remains authoritative for architecture, database, and security constraints. The specification approves product direction only and does not authorize implementation or data-pipeline changes.
+The approved product and UI redesign direction is documented in [DASHBOARD_REDESIGN_CRITIQUE_AND_STRATEGY.md](DASHBOARD_REDESIGN_CRITIQUE_AND_STRATEGY.md). That document is the source of truth for dashboard philosophy, information architecture, visualization, interaction, exclusions, and acceptance criteria. This file remains the source of product context and data facts; `AGENTS.md` remains authoritative for architecture, database, and security constraints. The frontend redesign has been implemented; this product specification does not authorize database or data-pipeline changes.
+
+## Dashboard Redesign Delivery and Next Steps
+
+The approved frontend redesign was implemented and merged to `main` in [PR #21](https://github.com/leobenTaningco/roblox-top-charts-data/pull/21) on 2026-12-27. It preserves the four-panel Overview and existing routes, adds clearer category-local timestamps and comparison bases, separates continuing-game changes from entries/exits, supplies the five history ranges with a weekly default, keeps all observed genres inspectable, and improves the opportunity and game-history views. A live-data validation found category snapshots are asynchronous; the opportunity view therefore selects and discloses each category's latest observation at or before each endpoint instead of requiring an identical timestamp.
+
+The implementation was frontend-only: no database schema, RLS policy, function, scraper, ingestion, backend, or dependency changes. Local `.env` files are ignored and are not part of the PR.
+
+Recommended follow-up, in order:
+
+1. **Resolve product semantics:** confirm the range endpoint/missing-snapshot convention across views, whether the existing five-paired-game growth cutoff should remain, and the five-hour stale-data warning threshold and wording. Current behavior is disclosed in the UI; do not silently change it.
+2. **Complete responsive/accessibility review:** validate key pages at mobile widths and with keyboard/touch interactions. Desktop browser viewport emulation was unavailable during the implementation check, so this remains unverified.
+3. **Run task-based product review:** ask Roblox developers to scan the four charts, identify continuing movers versus entries/exits, compare genres, and investigate a game; use findings to prioritize follow-up changes.
+4. **Consider deferred connected-research work only when prioritized:** shareable range/filter state and richer peer/history research remain possible improvements, not commitments or required gaps in the delivered redesign.
+
+Do not treat these follow-ups as authorization to change the database or ingestion pipeline; those still require separate approval.
 
 ## Positioning
 
@@ -92,9 +107,11 @@ Questions the data cannot answer today (recorded so they are not silently promis
 
 ## Remaining Product Decisions
 
-- Exact rolling-window endpoint and missing-snapshot behavior for each range; always disclose actual observed timestamps as required by the approved specification.
-- Any minimum-baseline or minimum-paired-sample filters; review their effect on real data and always show sample counts.
-- The stale-data warning threshold and wording; per-category freshness timestamps are required.
+- Confirm whether the delivered per-view endpoint behavior should be standardized: views use observed category-local or matched-cohort endpoints as disclosed; always show actual timestamps and never interpolate missing observations.
+- Confirm whether the delivered minimum of five paired games for opportunity-view relative-growth color should remain. The paired count is shown and the growth color is withheld below the threshold.
+- Confirm whether the existing five-hour stale-data warning threshold and wording should remain; category-specific freshness timestamps are shown.
+
+These are product-owner decisions, not blockers to the merged redesign. Until confirmed, preserve and disclose current behavior rather than silently changing the comparison or warning rules.
 
 The approved specification settles the existing route structure: keep the dedicated game detail page and the Genres research route. Use `universe_id` as stable game identity in links; `game_name` is the display label.
 
