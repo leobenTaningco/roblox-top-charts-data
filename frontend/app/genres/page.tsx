@@ -10,7 +10,15 @@ import { GenreInsights } from "@/components/GenreInsights";
 import { formatRangeLabel } from "@/lib/queries";
 
 export default function GenresPage() {
-  const [range, setRange] = useState<GenreRangeKey>("3d");
+  const [range, setRange] = useState<GenreRangeKey>("1w");
+
+  const RANGE_LABELS: Record<GenreRangeKey, string> = {
+    "3h": "3 hours",
+    "1d": "Daily",
+    "3d": "3 days",
+    "1w": "Weekly",
+    "1mo": "Monthly",
+  };
 
   const rangeLabel = formatRangeLabel(range);
 
@@ -48,7 +56,7 @@ export default function GenresPage() {
                   : "border-transparent text-ink-faint hover:text-ink"
               }`}
             >
-              {r.label}
+              {RANGE_LABELS[r.key]}
             </button>
           );
         })}

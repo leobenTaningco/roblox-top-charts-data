@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -214,6 +214,13 @@ function HistoryRangeControl({
   range: HistoryRangeKey;
   onChange: (range: HistoryRangeKey) => void;
 }) {
+  const labels: Record<HistoryRangeKey, string> = {
+    "3h": "3 hours",
+    "1d": "Daily",
+    "3d": "3 days",
+    "1w": "Weekly",
+    "1mo": "Monthly",
+  };
   return (
     <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Historical chart time range">
       {HISTORY_RANGES.map((option) => (
@@ -229,7 +236,7 @@ function HistoryRangeControl({
               : "border-transparent text-ink-faint hover:text-ink"
           }`}
         >
-          {option.label}
+          {labels[option.key]}
         </button>
       ))}
     </div>
@@ -361,30 +368,74 @@ function MovementColumn({
 
 /** Full snapshot table: position, game, players, movement, genre enrichment. */
 function ChartTable({ games }: { games: RankedGame[] }) {
+  type SortKey = "position" | "game" | "players" | "change" | "genre";
+  const [sortKey, setSortKey] = useState<SortKey>("position");
+  const [sortAsc, setSortAsc] = useState(true);
+  const sortedGames = useMemo(() => {
+    const copy = [...games];
+    copy.sort((a, b) => {
+      let result = 0;
+      if (sortKey === "position") result = a.position - b.position;
+      if (sortKey === "game") result = a.game_name.localeCompare(b.game_name);
+      if (sortKey === "players") result = a.current_player_count - b.current_player_count;
+      if (sortKey === "change") {
+        result = (a.player_delta ?? -Infinity) - (b.player_delta ?? -Infinity);
+        if (a.entered) result = -1;
+        if (b.entered) result = 1;
+      }
+      if (sortKey === "genre") result = (a.genre_l1 ?? "").localeCompare(b.genre_l1 ?? "");
+      return sortAsc ? result : -result;
+    });
+    return copy;
+  }, [games, sortKey, sortAsc]);
+
+  function sortBy(key: SortKey) {
+    if (sortKey === key) setSortAsc((value) => !value);
+    else {
+      setSortKey(key);
+      setSortAsc(key === "position" || key === "game" || key === "genre");
+    }
+  }
+
+  function SortHeader({ label, column }: { label: string; column: SortKey }) {
+    const active = sortKey === column;
+    return (
+      <button
+        type="button"
+        onClick={() => sortBy(column)}
+        className={`w-full font-semibold uppercase tracking-wide hover:text-accent ${sortKey === column ? "text-ink" : ""}`}
+        aria-label={`Sort by ${label}${active ? `, currently ${sortAsc ? "ascending" : "descending"}` : ""}`}
+      >
+        {label}
+        {active && <span className="ml-1" aria-hidden>{sortAsc ? "▲" : "▼"}</span>}
+      </button>
+    );
+  }
+
   return (
     <div className="overflow-x-auto bg-paper">
       <table className="w-full border-collapse text-data-lg">
         <thead>
           <tr className="border-b-hairline border-rule-strong text-left text-data uppercase tracking-wide text-ink-faint">
             <th scope="col" className="px-4 py-2 font-semibold">
-              Players rank
+              <SortHeader label="Players rank" column="position" />
             </th>
             <th scope="col" className="px-4 py-2 font-semibold">
-              Game
+              <SortHeader label="Game" column="game" />
             </th>
             <th scope="col" className="px-4 py-2 text-right font-semibold">
-              Players
+              <SortHeader label="Players" column="players" />
             </th>
             <th scope="col" className="px-4 py-2 text-right font-semibold">
-              Player Δ
+              <SortHeader label="Player Δ" column="change" />
             </th>
             <th scope="col" className="hidden px-4 py-2 font-semibold md:table-cell">
-              Genre
+              <SortHeader label="Genre" column="genre" />
             </th>
           </tr>
         </thead>
         <tbody>
-          {games.map((game) => (
+          {sortedGames.map((game) => (
             <tr
               key={game.universe_id}
               className="border-b-hairline border-rule last:border-b-0 hover:bg-paper-deep"

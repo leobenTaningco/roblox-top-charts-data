@@ -28,7 +28,7 @@ interface ConcentrationChartDatum {
 }
 
 export function GenreConcentrationChart() {
-  const [range, setRange] = useState<HistoryRangeKey>("3d");
+  const [range, setRange] = useState<HistoryRangeKey>("1w");
   const [points, setPoints] = useState<GenreConcentrationPoint[] | null>(null);
   const [selectedGenre, setSelectedGenre] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -119,7 +119,7 @@ export function GenreConcentrationChart() {
                     : "border-transparent text-ink-faint hover:text-ink"
                 }`}
               >
-                {item.label}
+                {item.key === "3h" ? "3 hours" : item.key === "1d" ? "Daily" : item.key === "3d" ? "3 days" : item.key === "1w" ? "Weekly" : "Monthly"}
               </button>
             );
           })}

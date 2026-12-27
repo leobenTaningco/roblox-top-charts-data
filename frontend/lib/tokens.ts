@@ -61,3 +61,13 @@ export const GENRE_HUES: readonly string[] = [
   "#e24d8b", // magenta
   "#0aac23", // green
 ] as const;
+
+/** Deterministic genre identity color, independent of visible/ranked genre set. */
+export function genreColor(genre: string): string {
+  let hash = 2166136261;
+  for (let index = 0; index < genre.length; index += 1) {
+    hash ^= genre.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return GENRE_HUES[(hash >>> 0) % GENRE_HUES.length];
+}

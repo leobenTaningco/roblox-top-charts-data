@@ -75,6 +75,11 @@ export function formatUtcTime(timestamp: string): string {
   return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
 }
 
+/** ISO timestamp → full UTC date and clock time, retaining available seconds. */
+export function formatUtcDateTime(timestamp: string): string {
+  return new Date(timestamp).toISOString().replace("T", " ").replace("Z", " UTC");
+}
+
 /** Plain-text content maturity label → short badge text. */
 export function maturityBadge(maturity: string | null): string {
   if (!maturity) return "—";

@@ -39,3 +39,31 @@ input:focus-visible {
 a {
   text-underline-offset: 3px;
 }
+
+/* Data surfaces should remain compact and usable at touch widths. */
+@media (max-width: 640px) {
+  table {
+    min-width: 560px;
+  }
+
+  button,
+  [role="button"] {
+    min-height: 36px;
+  }
+
+  nav a,
+  nav button {
+    flex: 0 0 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

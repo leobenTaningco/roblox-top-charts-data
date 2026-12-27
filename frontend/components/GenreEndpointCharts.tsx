@@ -11,20 +11,16 @@ import {
   YAxis,
   Legend,
   LabelList,
-  AreaChart,
-  Area,
   BarChart,
   Bar,
 } from "recharts";
 import { resolveHistoryRange, getGenreTrend, formatRangeLabel, type GenreTrendPoint } from "@/lib/queries";
-import { formatCompact, formatCount, formatGenreAxisDate, formatUtc, truncateLabel } from "@/lib/format";
-import { tokens, GENRE_HUES } from "@/lib/tokens";
+import { formatCompact, formatCount, formatGenreAxisDate, formatUtcDateTime, truncateLabel } from "@/lib/format";
+import { genreColor, tokens } from "@/lib/tokens";
 import { ChartCategoryTick } from "@/components/ChartCategoryTick";
+import { HISTORY_RANGES, type HistoryRangeKey } from "@/lib/types";
 
 const CHART_HEIGHT = 300;
-const MAX_SERIES = 6; // validated palette slots; tail folds into "Other"
-const BAR_COUNT = 10;
-
 interface TrendSeries {
   key: string;
   color: string;
@@ -32,8 +28,8 @@ interface TrendSeries {
 
 interface TrendChartDataPoint {
   t: number;
-  label: string;
-  // Dynamic series keys (e.g. "Action", "Other") assigned by useMemo.
+  timestamp: string;
+  // Dynamic series keys assigned from observed genre_l1 values.
   [key: string]: number | string | undefined;
 }
 
@@ -43,25 +39,22 @@ interface BarDatum {
   gameCount: number;
 }
 
-// Range options for the genres page toggle — 3h and daily excluded; 3 days minimum.
-export const GENRE_RANGES = [
-  { key: "3d", label: "Every 3 days", hours: 72 },
-  { key: "1w", label: "Weekly", hours: 168 },
-  { key: "1mo", label: "Monthly", hours: 720 },
-] as const;
-
-export type GenreRangeKey = (typeof GENRE_RANGES)[number]["key"];
+export const GENRE_RANGES = HISTORY_RANGES;
+export type GenreRangeKey = HistoryRangeKey;
 
 /**
- * Genre endpoint charts: multi line, stacked area, and horizontal bar.
- * One paginated getGenreTrend read feeds all three: per-pass series for the
- * line/area charts, window totals for the bar ranking. Top genres ranked by
- * total players over the window; the tail folds into "Other".
+ * Genre endpoint charts: multi-line trend and full-genre ranking.
+ * One paginated getGenreTrend read feeds both: per-pass series for every
+ * observed genre and window totals for the detailed ranking.
  */
 export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
   const [points, setPoints] = useState<GenreTrendPoint[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showTrendTable, setShowTrendTable] = useState(false);
+  type GenreSortKey = "genre" | "players" | "games";
+  const [genreSortKey, setGenreSortKey] = useState<GenreSortKey>("players");
+  const [genreSortAsc, setGenreSortAsc] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -83,10 +76,9 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
     };
   }, [range]);
 
-  // All three charts derive from one pass over the points: window totals rank
-  // genres (bar chart, top 10) and pick the visible series (line/area, top 6
-  // + "Other"); per-pass values build the time rows. getGenreTrend already
-  // deduplicated games per pass, so no re-dedup here.
+  // Window totals rank every observed genre for the detailed list. Per-pass
+  // values build a line series for every genre. getGenreTrend already
+  // deduplicates games per pass, so no re-deduplication is needed here.
   const { series, chartData, barData } = useMemo(() => {
     if (points.length === 0) {
       return {
@@ -107,31 +99,27 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
     const ranked: BarDatum[] = [...totals.entries()]
       .map(([genre, s]) => ({ genre, totalPlayers: s.players, gameCount: s.games }))
       .sort((a, b) => b.totalPlayers - a.totalPlayers);
-    const barData = ranked.slice(0, BAR_COUNT);
+    const barData = ranked;
 
-    const topGenres = ranked.slice(0, MAX_SERIES).map((r) => r.genre).sort();
-    const topSet = new Set(topGenres);
-    const hasOther = ranked.length > topGenres.length;
-
-    const series: TrendSeries[] = topGenres.map((genre, i) => ({
+    const allGenres = [...ranked.map((item) => item.genre)].sort((a, b) => a.localeCompare(b));
+    const series: TrendSeries[] = allGenres.map((genre) => ({
       key: genre,
-      color: GENRE_HUES[i % GENRE_HUES.length],
+      color: genreColor(genre),
     }));
-    if (hasOther) series.push({ key: "Other", color: tokens.colors.inkSoft });
 
     // One row per scrape pass, one column per series.
     const byTime = new Map<string, TrendChartDataPoint>();
     const row = (scraped_at: string): TrendChartDataPoint => {
       let r = byTime.get(scraped_at);
       if (!r) {
-        r = { t: new Date(scraped_at).getTime(), label: formatUtc(scraped_at) };
+        r = { t: new Date(scraped_at).getTime(), timestamp: scraped_at };
         byTime.set(scraped_at, r);
       }
       return r;
     };
     for (const p of points) {
       const genre = p.genre_l1 || "Uncategorized";
-      const key = topSet.has(genre) ? genre : hasOther ? "Other" : null;
+      const key = allGenres.includes(genre) ? genre : null;
       if (key === null) continue;
       const r = row(p.scraped_at);
       r[key] = (r[key] as number | undefined ?? 0) + p.total_players;
@@ -142,20 +130,38 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
   }, [points]);
 
   const seriesByKey = new Map(series.map((s) => [s.key, s]));
+  const sortedBarData = useMemo(() => {
+    return [...barData].sort((a, b) => {
+      let result = 0;
+      if (genreSortKey === "genre") result = a.genre.localeCompare(b.genre);
+      if (genreSortKey === "players") result = a.totalPlayers - b.totalPlayers;
+      if (genreSortKey === "games") result = a.gameCount - b.gameCount;
+      return genreSortAsc ? result : -result;
+    });
+  }, [barData, genreSortKey, genreSortAsc]);
+
+  function sortGenreTable(key: GenreSortKey) {
+    if (genreSortKey === key) setGenreSortAsc((value) => !value);
+    else {
+      setGenreSortKey(key);
+      setGenreSortAsc(key === "genre");
+    }
+  }
 
   function TrendTooltip({
     active,
     payload,
-    label,
   }: {
     active?: boolean;
     payload?: any[];
-    label?: string | number;
   }) {
     if (!active || !payload || payload.length === 0) return null;
+    const timestamp = payload[0]?.payload?.timestamp;
     return (
       <div className="border-hairline border-rule-strong bg-ground px-2.5 py-1.5 font-mono text-data shadow">
-        <div className="text-ink-soft">{label}</div>
+        <div className="text-ink-soft">
+          {typeof timestamp === "string" ? formatUtcDateTime(timestamp) : "Timestamp unavailable"}
+        </div>
         {payload.map((entry) => {
           const color = seriesByKey.get(entry.dataKey)?.color ?? tokens.colors.inkFaint;
           return (
@@ -228,15 +234,29 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
     <div className="space-y-6">
       {/* 1. Multi Line Chart: Genre popularity over time */}
       <div className="border border-hairline border-rule-strong bg-paper p-4">
-        <h3 className="text-data font-semibold text-ink">Genre popularity over time</h3>
-        <p className="mb-2 text-xs text-ink-faint">
-          Concurrent players per genre at each scrape pass, {rangeLabel.toLowerCase()} window. Top{" "}
-          {MAX_SERIES} genres shown; the tail folds into Other.
-        </p>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-data font-semibold text-ink">Genre popularity over time</h3>
+            <p className="mb-2 text-xs text-ink-faint">
+              Concurrent players per observed genre at each scrape pass, {rangeLabel.toLowerCase()} window.
+              All genres remain available in the legend and detailed table.
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-pressed={showTrendTable}
+            onClick={() => setShowTrendTable((value) => !value)}
+            className="shrink-0 border-hairline border-transparent px-2 py-1 text-data font-semibold text-ink-faint hover:text-accent"
+          >
+            {showTrendTable ? "Show chart" : "Show table"}
+          </button>
+        </div>
         {series.length === 0 || chartData.length === 0 ? (
           <p className="p-6 text-ink-faint">
             No trend data available for the {rangeLabel} window.
           </p>
+        ) : showTrendTable ? (
+          <TrendTableView chartData={chartData} series={series} />
         ) : (
           <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
             <LineChart data={chartData} margin={{ top: 24, right: 110, bottom: 4, left: 8 }}>
@@ -295,68 +315,10 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
         )}
       </div>
 
-      {/* 2. Stacked Area Chart: Genre accumulation over time */}
-      <div className="border border-hairline border-rule-strong bg-paper p-4">
-        <h3 className="text-data font-semibold text-ink">Genre accumulation over time</h3>
-        <p className="mb-2 text-xs text-ink-faint">
-          Same per-pass totals, stacked: each band is a genre&apos;s share of players across the
-          top genres; the tail folds into Other.
-        </p>
-        {series.length === 0 || chartData.length === 0 ? (
-          <p className="p-6 text-ink-faint">
-            No accumulation data available for the {rangeLabel} window.
-          </p>
-        ) : (
-          <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
-            <AreaChart data={chartData} margin={{ top: 24, right: 40, bottom: 4, left: 8 }}>
-              <CartesianGrid stroke={tokens.colors.rule} vertical={false} />
-              <XAxis
-                dataKey="t"
-                type="number"
-                scale="time"
-                domain={["dataMin", "dataMax"]}
-                tickFormatter={(value: number) => formatGenreAxisDate(value, range)}
-                tickCount={range === "3d" ? 7 : range === "1w" ? 7 : 5}
-                minTickGap={24}
-                stroke={tokens.colors.ruleStrong}
-                tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
-                tickLine={false}
-              />
-              <YAxis
-                width={64}
-                tickFormatter={(v: number) => formatCompact(v)}
-                stroke={tokens.colors.ruleStrong}
-                tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
-                tickLine={false}
-              />
-              <RechartsTooltip content={<TrendTooltip />} />
-              <Legend
-                verticalAlign="top"
-                align="right"
-                height={36}
-                formatter={(value: string) => <span title={value}>{truncateLabel(value, 16)}</span>}
-              />
-              {series.map((s) => (
-                <Area
-                  key={s.key}
-                  type="monotone"
-                  dataKey={s.key}
-                  stackId="genres"
-                  fill={s.color}
-                  fillOpacity={0.35}
-                  stroke={s.color}
-                  strokeWidth={1}
-                />
-              ))}
-            </AreaChart>
-          </ResponsiveContainer>
-        )}
-      </div>
-
-      {/* 3. Horizontal Bar Chart: Top 10 genres by total players */}
+      {/* 2. Full-genre ranking: all observed genres, not a top-N-only view */}
       <div className="border border-hairline border-rule-strong bg-paper p-4">
         <h3 className="text-data font-semibold text-ink">
-          Top {Math.min(BAR_COUNT, barData.length)} genres by total players
+          All observed genres by total players
         </h3>
         <p className="mb-2 text-xs text-ink-faint">
           Ranked by concurrent players summed over the {rangeLabel} window
@@ -417,19 +379,25 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
               <table className="w-full text-data">
                 <thead>
                   <tr className="border-b border-hairline border-rule-strong text-left text-ink-faint">
-                    <th scope="col" className="px-4 py-2 font-medium">
-                      Genre
+                    <th scope="col" aria-sort={genreSortKey === "genre" ? (genreSortAsc ? "ascending" : "descending") : "none"} className="px-4 py-2 font-medium">
+                      <button type="button" onClick={() => sortGenreTable("genre")} className="hover:text-accent">
+                        Genre{genreSortKey === "genre" ? (genreSortAsc ? " ▲" : " ▼") : ""}
+                      </button>
                     </th>
-                    <th scope="col" className="px-4 py-2 text-right font-medium">
-                      Total players
+                    <th scope="col" aria-sort={genreSortKey === "players" ? (genreSortAsc ? "ascending" : "descending") : "none"} className="px-4 py-2 text-right font-medium">
+                      <button type="button" onClick={() => sortGenreTable("players")} className="hover:text-accent">
+                        Total players{genreSortKey === "players" ? (genreSortAsc ? " ▲" : " ▼") : ""}
+                      </button>
                     </th>
-                    <th scope="col" className="px-4 py-2 text-right font-medium">
-                      Game count
+                    <th scope="col" aria-sort={genreSortKey === "games" ? (genreSortAsc ? "ascending" : "descending") : "none"} className="px-4 py-2 text-right font-medium">
+                      <button type="button" onClick={() => sortGenreTable("games")} className="hover:text-accent">
+                        Game count{genreSortKey === "games" ? (genreSortAsc ? " ▲" : " ▼") : ""}
+                      </button>
                     </th>
                   </tr>
                 </thead>
                 <tbody className="font-mono tabular-nums">
-                  {barData.map((g, i) => (
+                  {sortedBarData.map((g, i) => (
                     <tr
                       key={g.genre}
                       className={`border-b border-hairline border-rule last:border-b-0 ${
@@ -451,6 +419,46 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+function TrendTableView({
+  chartData,
+  series,
+}: {
+  chartData: TrendChartDataPoint[];
+  series: TrendSeries[];
+}) {
+  return (
+    <div className="max-h-[360px] overflow-auto">
+      <table className="w-full text-data">
+        <caption className="sr-only">
+          Observed concurrent player counts by genre and scrape timestamp
+        </caption>
+        <thead className="sticky top-0 bg-paper">
+          <tr className="border-b border-hairline border-rule-strong text-left text-ink-faint">
+            <th scope="col" className="px-4 py-2 font-medium">Timestamp (UTC)</th>
+            {series.map((item) => (
+              <th key={item.key} scope="col" className="px-4 py-2 text-right font-medium">
+                {item.key}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="font-mono tabular-nums">
+          {chartData.map((row) => (
+            <tr key={row.t} className="border-b border-hairline border-rule last:border-b-0">
+              <td className="px-4 py-2 text-ink-soft">{formatUtcDateTime(row.timestamp)}</td>
+              {series.map((item) => (
+                <td key={item.key} className="px-4 py-2 text-right text-ink">
+                  {row[item.key] === undefined ? "—" : formatCount(Number(row[item.key]))}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

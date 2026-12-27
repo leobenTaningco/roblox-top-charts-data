@@ -14,13 +14,10 @@ import {
 } from "recharts";
 import { HISTORY_RANGES, type ChartCategory, type HistoryRangeKey } from "@/lib/types";
 import { resolveHistoryRange, getGenreTrend, type GenreTrendPoint } from "@/lib/queries";
-import { formatCompact, formatCount, formatUtc, truncateLabel } from "@/lib/format";
-import { tokens } from "@/lib/tokens";
-import { GENRE_HUES } from "@/lib/tokens";
+import { formatCompact, formatCount, formatUtcDateTime, truncateLabel } from "@/lib/format";
+import { genreColor, tokens } from "@/lib/tokens";
 
 const CHART_HEIGHT = 300;
-const MAX_SERIES = 6; // validated palette slots; tail folds into "Other"
-
 interface GenreTrendSeries {
   key: string;
   name: string;
@@ -30,13 +27,12 @@ interface GenreTrendSeries {
 
 interface TrendChartDataPoint {
   t: number;
-  label: string;
+  timestamp: string;
   [genre: string]: string | number | undefined;
 }
 
 /**
- * Genre popularity over time: one line per genre (top series by latest total
- * players; the rest fold into "Other"), summed per scrape pass with each game
+ * Genre popularity over time: one line per observed genre, summed per scrape pass with each game
  * counted once per pass. Range toggle reuses HISTORY_RANGES. Validated
  * categorical palette assigned by genre identity (alphabetical within the
  * visible set), never by rank. Legend for >= 2 series, direct end-labels,
@@ -94,63 +90,15 @@ export function GenreTrendChart({
       arr.sort((a, b) => a.scraped_at.localeCompare(b.scraped_at));
     }
 
-    // Latest pass timestamp across all data.
-    const latestPass = Math.max(...points.map((p) => Date.parse(p.scraped_at)));
-
-    // Total players per genre at the latest pass (for ranking).
-    const genreTotals = new Map<string, number>();
-    for (const [genre, pts] of byGenre) {
-      const latest = pts.filter((p) => Date.parse(p.scraped_at) === latestPass);
-      const total = latest.reduce((sum, p) => sum + p.total_players, 0);
-      genreTotals.set(genre, total);
-    }
-
-    // Top MAX_SERIES by latest total, sorted alphabetically for stable
-    // color-by-identity assignment within the visible set.
-    const topGenres = [...genreTotals.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, MAX_SERIES)
-      .map(([g]) => g)
-      .sort();
-
-    const otherGenres = [...genreTotals.keys()].filter((g) => !topGenres.includes(g));
-
-    const series: GenreTrendSeries[] = [];
-    topGenres.forEach((genre, i) => {
-      series.push({
+    const allGenres = [...byGenre.keys()].sort((a, b) => a.localeCompare(b));
+    const series: GenreTrendSeries[] = allGenres.map((genre) => {
+      return {
         key: genre,
         name: genre,
-        color: GENRE_HUES[i % GENRE_HUES.length],
+        color: genreColor(genre),
         points: byGenre.get(genre) ?? [],
-      });
+      };
     });
-
-    // Fold the tail into "Other", aggregated per pass.
-    if (otherGenres.length > 0) {
-      const otherByPass = new Map<string, { players: number; count: number }>();
-      for (const genre of otherGenres) {
-        for (const p of byGenre.get(genre) ?? []) {
-          const acc = otherByPass.get(p.scraped_at) ?? { players: 0, count: p.game_count };
-          acc.players += p.total_players;
-          acc.count += p.game_count;
-          otherByPass.set(p.scraped_at, acc);
-        }
-      }
-      const otherPoints = [...otherByPass.entries()]
-        .map(([scraped_at, acc]) => ({
-          scraped_at,
-          genre_l1: "Other",
-          total_players: acc.players,
-          game_count: acc.count,
-        }))
-        .sort((a, b) => a.scraped_at.localeCompare(b.scraped_at));
-      series.push({
-        key: "Other",
-        name: "Other",
-        color: tokens.colors.inkSoft,
-        points: otherPoints,
-      });
-    }
 
     return { series, empty: series.length === 0 };
   }, [points]);
@@ -162,7 +110,7 @@ export function GenreTrendChart({
       for (const p of s.points) {
         let row = byTime.get(p.scraped_at);
         if (!row) {
-          row = { t: new Date(p.scraped_at).getTime(), label: formatUtc(p.scraped_at) };
+          row = { t: new Date(p.scraped_at).getTime(), timestamp: p.scraped_at };
           byTime.set(p.scraped_at, row);
         }
         row[s.key] = p.total_players;
@@ -183,19 +131,20 @@ export function GenreTrendChart({
   function GenreTrendTooltip({
     active,
     payload,
-    label,
     seriesMap,
   }: {
     active?: boolean;
     payload?: any[];
-    label?: string | number;
     seriesMap: Map<string, GenreTrendSeries>;
   }) {
     if (!active || !payload || payload.length === 0) return null;
+    const timestamp = payload[0]?.payload?.timestamp;
 
     return (
       <div className="border-hairline border-rule-strong bg-ground px-2.5 py-1.5 font-mono text-data shadow">
-        <div className="text-ink-soft">{label}</div>
+        <div className="text-ink-soft">
+          {typeof timestamp === "string" ? formatUtcDateTime(timestamp) : "Timestamp unavailable"}
+        </div>
         {payload.map((entry) => {
           const seriesInfo = seriesMap.get(entry.dataKey);
           const color = seriesInfo ? seriesInfo.color : tokens.colors.inkFaint;
@@ -217,6 +166,16 @@ export function GenreTrendChart({
 
   return (
     <div className="space-y-2">
+      <div className="flex justify-end">
+        <button
+          type="button"
+          aria-pressed={showTable}
+          onClick={() => setShowTable((value) => !value)}
+          className="border-hairline border-transparent px-2 py-1 text-data font-semibold text-ink-faint hover:text-accent"
+        >
+          {showTable ? "Show chart" : "Show table"}
+        </button>
+      </div>
       {error ? (
         <div className="p-6 text-data text-loss">
           Couldn&apos;t load genre trends: {error}
@@ -325,7 +284,7 @@ function GenreTrendTableView({
         <tbody className="font-mono tabular-nums">
           {chartData.map((row, i) => (
             <tr key={row.t} className="border-b-hairline border-rule last:border-b-0">
-              <td className="px-4 py-2 text-ink-soft">{row.label}</td>
+              <td className="px-4 py-2 text-ink-soft">{formatUtcDateTime(row.timestamp)}</td>
               {series.map((s) => (
                 <td key={s.key} className="px-4 py-2 text-right">
                   {row[s.key] !== undefined ? formatCount(row[s.key] as number) : "—"}

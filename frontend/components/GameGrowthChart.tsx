@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { ResponsiveContainer, BarChart, Bar, Cell, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
 import { type HistoryRangeKey } from "../lib/types";
-import { formatCompact, formatCount, formatDelta, formatGrowthRate } from "../lib/format";
+import { formatCompact, formatCount, formatDelta, formatGrowthRate, formatUtcTime } from "../lib/format";
 import { tokens } from "../lib/tokens";
 import { ChartCategoryTick } from "@/components/ChartCategoryTick";
 
@@ -20,6 +21,8 @@ export interface GameGrowthPoint {
   last_players: number;
   player_delta: number;
   growth_rate: number | null;
+  first_scraped_at: string;
+  last_scraped_at: string;
 }
 
 interface GameGrowthChartProps {
@@ -67,7 +70,7 @@ export const GameGrowthChartContainer: React.FC<GameGrowthChartProps> = ({
     <div className="space-y-4">
       <div className="flex justify-between items-center">
         <span className="text-sm font-medium text-ink">
-          Game growth — {LABELS[range]}
+          Observed player-count change — {LABELS[range]}
         </span>
         <button
           type="button"
@@ -96,7 +99,10 @@ export const GameGrowthChartContainer: React.FC<GameGrowthChartProps> = ({
                 <th scope="col" className="px-4 py-2 font-medium">Chart</th>
                 <th scope="col" className="px-4 py-2 text-right font-medium">Beginning</th>
                 <th scope="col" className="px-4 py-2 text-right font-medium">End</th>
-                <th scope="col" className="px-4 py-2 text-right font-medium">Change</th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">First observed (UTC)</th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">Last observed (UTC)</th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">Observed interval</th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">Player-count change</th>
                 <th scope="col" className="px-4 py-2 text-right font-medium">Growth</th>
               </tr>
             </thead>
@@ -106,10 +112,22 @@ export const GameGrowthChartContainer: React.FC<GameGrowthChartProps> = ({
                   key={game.universe_id}
                   className="border-b-hairline border-rule last:border-b-0"
                 >
-                  <td className="px-4 py-2 font-sans text-ink">{game.game_name}</td>
+                  <td className="px-4 py-2 font-sans text-ink">
+                    <Link
+                      href={`/games/${game.universe_id}`}
+                      className="text-ink no-underline hover:text-accent hover:underline"
+                    >
+                      {game.game_name}
+                    </Link>
+                  </td>
                   <td className="px-4 py-2 font-sans text-ink-soft">{game.category}</td>
                   <td className="px-4 py-2 text-right">{formatCount(game.first_players)}</td>
                   <td className="px-4 py-2 text-right">{formatCount(game.last_players)}</td>
+                  <td className="px-4 py-2 text-right">{formatUtcTime(game.first_scraped_at)} UTC</td>
+                  <td className="px-4 py-2 text-right">{formatUtcTime(game.last_scraped_at)} UTC</td>
+                  <td className="px-4 py-2 text-right text-ink-soft">
+                    {formatObservedInterval(game.first_scraped_at, game.last_scraped_at)}
+                  </td>
                   <td className={`px-4 py-2 text-right ${game.player_delta > 0 ? "text-gain" : "text-loss"}`}>
                     {game.player_delta > 0 ? "Gain " : "Loss "}{formatDelta(game.player_delta)}
                   </td>
@@ -174,12 +192,32 @@ function GameGrowthTooltip({
     <div className="border-hairline border-rule-strong bg-ground px-2.5 py-1.5 font-mono text-data shadow">
       <div className="max-w-xs text-ink-soft">{game.game_name}</div>
       <div className="mt-0.5 font-semibold tabular-nums text-ink">
-        {formatDelta(game.player_delta)} players
+        Player change: {formatDelta(game.player_delta)} players
       </div>
       <div className="text-ink-faint">
-        {formatCount(game.first_players)} → {formatCount(game.last_players)} players ·{" "}
-        {formatGrowthRate(game.growth_rate)} growth
+        Beginning: {formatCount(game.first_players)} players · End: {formatCount(game.last_players)} players
+      </div>
+      <div className="text-ink-faint">
+        Observed: {formatUtcTime(game.first_scraped_at)} UTC → {formatUtcTime(game.last_scraped_at)} UTC
+      </div>
+      <div className="text-ink-faint">
+        Growth rate: {formatGrowthRate(game.growth_rate)}
       </div>
     </div>
   );
+}
+
+function formatObservedInterval(firstTimestamp: string, lastTimestamp: string): string {
+  const milliseconds = Date.parse(lastTimestamp) - Date.parse(firstTimestamp);
+  if (!Number.isFinite(milliseconds) || milliseconds <= 0) return "Same observation";
+  const totalMinutes = Math.round(milliseconds / 60_000);
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  const parts = [
+    days > 0 ? `${days}d` : null,
+    hours > 0 ? `${hours}h` : null,
+    minutes > 0 ? `${minutes}m` : null,
+  ].filter(Boolean);
+  return parts.join(" ");
 }

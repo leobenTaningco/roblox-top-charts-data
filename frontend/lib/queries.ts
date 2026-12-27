@@ -4,7 +4,12 @@ import {
   rankGameSearchResults,
   type GameSearchResult,
 } from "./game-search";
-import { CHART_CATEGORIES, HISTORY_RANGES, type HistoryRangeKey } from "./types";
+import {
+  CHART_CATEGORIES,
+  DEFAULT_HISTORY_RANGE,
+  HISTORY_RANGES,
+  type HistoryRangeKey,
+} from "./types";
 import type {
   CategorySnapshot,
   ChartCategory,
@@ -23,28 +28,32 @@ import type {
  * current one — categories are never assumed to share timestamps.
  */
 
-/** The latest snapshot timestamps per category (row counts included). */
+/** The latest snapshot per category; `row_count` counts that category's rows only. */
 export async function getLatestSnapshots(): Promise<Record<string, SnapshotInfo>> {
+  // Large enough to cover every category's latest snapshot even if snapshots
+  // grow past ~100 rows each; rows arrive newest-first.
   const { data, error } = await supabase
     .from("game_stats")
     .select("chart_category, scraped_at")
     .order("scraped_at", { ascending: false })
-    .limit(400);
+    .limit(1000);
 
   if (error) throw error;
 
-  // First occurrence of each category is its latest snapshot; count rows per timestamp.
-  const counts = new Map<string, number>();
-  const latest = new Map<string, string>();
+  // First occurrence of a category is its latest snapshot. Rows sharing that
+  // timestamp count toward it; rows from the same category at older
+  // timestamps never do — categories that share a timestamp must not
+  // inflate each other's row counts.
+  const latest = new Map<string, SnapshotInfo>();
   for (const row of data as { chart_category: string; scraped_at: string }[]) {
-    counts.set(row.scraped_at, (counts.get(row.scraped_at) ?? 0) + 1);
-    if (!latest.has(row.chart_category)) latest.set(row.chart_category, row.scraped_at);
+    const current = latest.get(row.chart_category);
+    if (!current) {
+      latest.set(row.chart_category, { scraped_at: row.scraped_at, row_count: 1 });
+    } else if (current.scraped_at === row.scraped_at) {
+      current.row_count += 1;
+    }
   }
-  const result: Record<string, SnapshotInfo> = {};
-  for (const [category, scrapedAt] of latest) {
-    result[category] = { scraped_at: scrapedAt, row_count: counts.get(scrapedAt) ?? 0 };
-  }
-  return result;
+  return Object.fromEntries(latest);
 }
 
 /** Search only the latest snapshot in each chart category, not repeated history rows. */
@@ -267,7 +276,11 @@ export async function fetchGameStatsPage(
  * epoch-aligned end could lag the latest data by a whole cadence on "3d" or wider.
  */
 export function resolveHistoryRange(range: HistoryRangeKey | string): { fromUtc: string; toUtc: string } {
-  const hours = HISTORY_RANGES.find((r) => r.key === range)?.hours ?? 72;
+  // Unknown keys fall back to the default range's span so callers passing an
+  // unvalidated param get the same window as DEFAULT_HISTORY_RANGE.
+  const hours =
+    HISTORY_RANGES.find((r) => r.key === range)?.hours ??
+    HISTORY_RANGES.find((r) => r.key === DEFAULT_HISTORY_RANGE)!.hours;
   const end = Date.now();
   return {
     fromUtc: new Date(end - hours * 3_600_000).toISOString(),
@@ -304,8 +317,8 @@ export interface GenreOpportunity {
 }
 
 export interface GenreOpportunityMatrix {
-  current_at: string | null;
-  baseline_at: string | null;
+  current_by_category: Record<ChartCategory, string | null>;
+  baseline_by_category: Record<ChartCategory, string | null>;
   genres: GenreOpportunity[];
 }
 
@@ -326,24 +339,30 @@ export async function getGenreOpportunityMatrix(
   fromUtc: string,
   toUtc: string,
 ): Promise<GenreOpportunityMatrix> {
-  const [currentAt, baselineAt] = await Promise.all([
-    findLatestSharedSnapshotAtOrBefore(toUtc),
-    findLatestSharedSnapshotAtOrBefore(fromUtc),
+  const [currentByCategory, baselineByCategory] = await Promise.all([
+    latestCategorySnapshotsAtOrBefore(toUtc),
+    latestCategorySnapshotsAtOrBefore(fromUtc),
   ]);
   const [currentRows, baselineRows] = await Promise.all([
-    currentAt ? fetchOpportunitySnapshotRows(currentAt) : Promise.resolve([]),
-    baselineAt ? fetchOpportunitySnapshotRows(baselineAt) : Promise.resolve(null),
+    fetchOpportunitySnapshotRows(currentByCategory),
+    fetchOpportunitySnapshotRows(baselineByCategory),
   ]);
 
-  return aggregateGenreOpportunityMatrix(currentRows, baselineRows, currentAt, baselineAt);
+  const hasBaselineSnapshot = CHART_CATEGORIES.some((category) => baselineByCategory[category] !== null);
+  return aggregateGenreOpportunityMatrix(
+    currentRows,
+    hasBaselineSnapshot ? baselineRows : null,
+    currentByCategory,
+    baselineByCategory,
+  );
 }
 
-/** Aggregate one shared snapshot pair using one canonical row per universe ID. */
+/** Aggregate category-local snapshot pairs using one canonical row per universe ID. */
 export function aggregateGenreOpportunityMatrix(
   currentRows: GenreOpportunityRow[],
   baselineRows: GenreOpportunityRow[] | null,
-  currentAt: string | null,
-  baselineAt: string | null,
+  currentByCategory: Record<ChartCategory, string | null>,
+  baselineByCategory: Record<ChartCategory, string | null>,
 ): GenreOpportunityMatrix {
   const currentGames = deduplicateOpportunityGames(currentRows);
   const baselineGames = baselineRows ? deduplicateOpportunityGames(baselineRows) : null;
@@ -364,12 +383,14 @@ export function aggregateGenreOpportunityMatrix(
     (sum, game) => sum + game.current.current_player_count,
     0,
   );
-  const sharedInterval =
-    currentAt !== null &&
-    baselineAt !== null &&
-    Date.parse(currentAt) !== Date.parse(baselineAt);
+  const hasInterval = CHART_CATEGORIES.some((category) => {
+    const currentAt = currentByCategory[category];
+    const baselineAt = baselineByCategory[category];
+    return currentAt !== null && baselineAt !== null && Date.parse(currentAt) > Date.parse(baselineAt);
+  });
+  const hasBaselineSnapshot = CHART_CATEGORIES.some((category) => baselineByCategory[category] !== null);
   const marketGrowth =
-    sharedInterval && marketBaseline > 0
+    hasInterval && marketBaseline > 0
       ? ((marketCurrent - marketBaseline) / marketBaseline) * 100
       : null;
 
@@ -400,9 +421,9 @@ export function aggregateGenreOpportunityMatrix(
 
     let growthStatus: GenreOpportunityGrowthStatus = "available";
     let relativeGrowth: number | null = null;
-    if (!baselineRows || !baselineAt || !currentAt) {
+    if (!baselineRows || !hasBaselineSnapshot) {
       growthStatus = "no-baseline";
-    } else if (Date.parse(currentAt) === Date.parse(baselineAt)) {
+    } else if (!hasInterval) {
       growthStatus = "no-interval";
     } else if (paired.length < MIN_PAIRED_GAMES_FOR_GROWTH) {
       growthStatus = "small-sample";
@@ -427,7 +448,7 @@ export function aggregateGenreOpportunityMatrix(
   });
 
   genres.sort((a, b) => b.total_players - a.total_players || a.genre.localeCompare(b.genre));
-  return { current_at: currentAt, baseline_at: baselineAt, genres };
+  return { current_by_category: currentByCategory, baseline_by_category: baselineByCategory, genres };
 }
 
 function deduplicateOpportunityGames(rows: GenreOpportunityRow[]): Map<number, GenreOpportunityRow> {
@@ -462,35 +483,16 @@ function median(values: number[]): number {
     : sorted[middle];
 }
 
-async function findLatestSharedSnapshotAtOrBefore(cutoff: string): Promise<string | null> {
-  const timestamps = new Map<string, string | null>(
-    await Promise.all(
-      CHART_CATEGORIES.map(async (category) => [
-        category,
-        await latestCategorySnapshotAtOrBefore(category, cutoff),
-      ] as const),
-    ),
+async function latestCategorySnapshotsAtOrBefore(
+  cutoff: string,
+): Promise<Record<ChartCategory, string | null>> {
+  const entries = await Promise.all(
+    CHART_CATEGORIES.map(async (category) => [
+      category,
+      await latestCategorySnapshotAtOrBefore(category, cutoff),
+    ] as const),
   );
-  if ([...timestamps.values()].some((timestamp) => timestamp === null)) return null;
-
-  while (true) {
-    const available = [...timestamps.values()].filter((timestamp): timestamp is string => timestamp !== null);
-    const earliestTime = Math.min(...available.map((timestamp) => Date.parse(timestamp)));
-    const candidate = available.find((timestamp) => Date.parse(timestamp) === earliestTime)!;
-    const categoriesAhead = [...timestamps.entries()]
-      .filter(([, timestamp]) => timestamp !== null && Date.parse(timestamp) > earliestTime)
-      .map(([category]) => category);
-    if (categoriesAhead.length === 0) return candidate;
-
-    const previous = await Promise.all(
-      categoriesAhead.map(async (category) => [
-        category,
-        await latestCategorySnapshotBefore(category, candidate),
-      ] as const),
-    );
-    if (previous.some(([, timestamp]) => timestamp === null)) return null;
-    for (const [category, timestamp] of previous) timestamps.set(category, timestamp);
-  }
+  return Object.fromEntries(entries) as Record<ChartCategory, string | null>;
 }
 
 async function latestCategorySnapshotAtOrBefore(category: string, cutoff: string): Promise<string | null> {
@@ -505,37 +507,36 @@ async function latestCategorySnapshotAtOrBefore(category: string, cutoff: string
   return (data as { scraped_at: string }[] | null)?.[0]?.scraped_at ?? null;
 }
 
-async function latestCategorySnapshotBefore(category: string, cutoff: string): Promise<string | null> {
-  const { data, error } = await supabase
-    .from("game_stats")
-    .select("scraped_at")
-    .eq("chart_category", category)
-    .lt("scraped_at", cutoff)
-    .order("scraped_at", { ascending: false })
-    .limit(1);
-  if (error) throw error;
-  return (data as { scraped_at: string }[] | null)?.[0]?.scraped_at ?? null;
-}
+async function fetchOpportunitySnapshotRows(
+  snapshots: Record<ChartCategory, string | null>,
+): Promise<GameStatRow[]> {
+  const categoryRows = await Promise.all(
+    CHART_CATEGORIES.map(async (category) => {
+      const scrapedAt = snapshots[category];
+      if (!scrapedAt) return [];
 
-async function fetchOpportunitySnapshotRows(scrapedAt: string): Promise<GameStatRow[]> {
-  const rows: GameStatRow[] = [];
-  let page = 0;
-  while (true) {
-    const { data, error } = await supabase
-      .from("game_stats")
-      .select(
-        "universe_id, chart_category, game_name, current_player_count, total_upvotes, total_downvotes, content_maturity, genre_l1, scraped_at",
-      )
-      .eq("scraped_at", scrapedAt)
-      .order("universe_id", { ascending: true })
-      .range(page * 5000, page * 5000 + 4999);
-    if (error) throw error;
-    const batch = (data ?? []) as GameStatRow[];
-    rows.push(...batch);
-    if (batch.length < 5000) break;
-    page += 1;
-  }
-  return rows;
+      const rows: GameStatRow[] = [];
+      let page = 0;
+      while (true) {
+        const { data, error } = await supabase
+          .from("game_stats")
+          .select(
+            "universe_id, chart_category, game_name, current_player_count, total_upvotes, total_downvotes, content_maturity, genre_l1, scraped_at",
+          )
+          .eq("chart_category", category)
+          .eq("scraped_at", scrapedAt)
+          .order("universe_id", { ascending: true })
+          .range(page * 5000, page * 5000 + 4999);
+        if (error) throw error;
+        const batch = (data ?? []) as GameStatRow[];
+        rows.push(...batch);
+        if (batch.length < 5000) break;
+        page += 1;
+      }
+      return rows;
+    }),
+  );
+  return categoryRows.flat();
 }
 
 /** One point in a genre trend chart: a scrape pass with total players and game count for a genre. */
@@ -575,6 +576,14 @@ export interface GenreRankingEntry {
 export interface GenreRankingComparison {
   currentAt: string;
   previousAt: string | null;
+  /**
+   * Baseline timestamp each category actually contributed, keyed by chart
+   * category. Categories rarely scrape in lockstep, so each one is compared
+   * against its own latest snapshot at/before the 7-day cutoff; `previousAt`
+   * is only the newest of these. UI displaying a single "compared with" stamp
+   * should surface this map when the values differ.
+   */
+  previousByCategory: Record<string, string | null>;
   genres: { current: GenreRankingEntry[]; previous: GenreRankingEntry[] };
   combinations: { current: GenreRankingEntry[]; previous: GenreRankingEntry[] };
 }
@@ -646,6 +655,32 @@ export async function getGameHistory(
   if (error) throw error;
   const rows = data as GameStatRow[];
   return { rows, names: new Set(rows.map((r) => r.game_name)) };
+}
+
+/**
+ * Collapse only truly duplicate history observations: same universe_id, exact
+ * scraped_at instant, and identical current_player_count. The scraper writes a
+ * game once per chart category, so a game listed in several categories has one
+ * row per category per pass; those rows normally repeat identical counts, and
+ * only those repeats must not stack into extra chart points or inflate
+ * averages.
+ *
+ * Everything else is preserved: rows at different timestamps within the same
+ * minute are distinct asynchronous observations (categories scrape in
+ * sequence), and same-instant rows with conflicting counts are contradictory
+ * evidence — dropping either value would overstate or understate the series,
+ * so both stay.
+ */
+export function dedupeHistoryRows(rows: GameStatRow[]): GameStatRow[] {
+  const seen = new Set<string>();
+  const result: GameStatRow[] = [];
+  for (const row of rows) {
+    const key = `${row.universe_id}\u0000${row.scraped_at}\u0000${row.current_player_count}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(row);
+  }
+  return result;
 }
 
 /** Genre popularity over time: total players per genre_l1 at each scrape pass
@@ -883,7 +918,7 @@ export async function getGenreRankingComparison(): Promise<GenreRankingCompariso
       const previousRows = previousAt
         ? await fetchSnapshotRows(category, previousAt)
         : [];
-      return { currentRows, previousRows, previousAt };
+      return { category, currentRows, previousRows, previousAt };
     }),
   );
 
@@ -902,6 +937,7 @@ export async function getGenreRankingComparison(): Promise<GenreRankingCompariso
   return {
     currentAt,
     previousAt,
+    previousByCategory: Object.fromEntries(snapshots.map((s) => [s.category, s.previousAt])),
     genres: {
       current: aggregateGenreRankings(currentRows, enrichment, false),
       previous: aggregateGenreRankings(previousRows, enrichment, false),
@@ -1062,6 +1098,9 @@ export interface GameGrowth {
   last_players: number;
   player_delta: number;
   growth_rate: number | null; // signed % change, null when first_players === 0
+  /** Timestamps of the compared observations. Equal when a game was only seen once. */
+  first_scraped_at: string;
+  last_scraped_at: string;
 }
 
 /** Matched-cohort growth for one genre across all tracked chart categories. */
@@ -1089,8 +1128,10 @@ export interface TrackedMarketGrowth {
 /**
  * Compute per-game growth across all chart categories within a UTC window.
  * For each universe, compare its earliest and latest observations in the window.
- * When a game appears in multiple categories at the same timestamp, keep the
- * highest player count (then a stable category tie-break) so it counts once.
+ * When a game appears in multiple categories at the same timestamp, the row
+ * with the highest player count wins (category name breaks exact ties) — the
+ * counts repeat across categories, so this keeps the freshest scrape of that
+ * pass without letting chart membership inflate the change.
  *
  * Returns top N growers and losers plus matched-cohort genre and market growth.
  */
@@ -1230,6 +1271,8 @@ export async function getGameGrowth(
       last_players: gameMap.get(g.universe_id)!.lastPlayers,
       player_delta: g.player_delta,
       growth_rate: g.growth_rate,
+      first_scraped_at: g.first_scraped_at,
+      last_scraped_at: g.last_scraped_at,
     }));
 
   const losers = scored
@@ -1244,6 +1287,8 @@ export async function getGameGrowth(
       last_players: gameMap.get(g.universe_id)!.lastPlayers,
       player_delta: g.player_delta,
       growth_rate: g.growth_rate,
+      first_scraped_at: g.first_scraped_at,
+      last_scraped_at: g.last_scraped_at,
     }));
 
   // Only games observed at distinct times contribute; absent endpoints are

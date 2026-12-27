@@ -26,8 +26,9 @@ import {
   formatGenreAxisDate,
   formatUtc,
 } from "@/lib/format";
-import { GENRE_HUES, tokens } from "@/lib/tokens";
+import { genreColor, tokens } from "@/lib/tokens";
 import type { GenreRangeKey } from "@/components/GenreEndpointCharts";
+import { CATEGORY_LABELS, type ChartCategory } from "@/lib/types";
 
 const MAX_COMBINATION_SERIES = 6;
 const RANKING_LIMIT = 10;
@@ -106,10 +107,10 @@ export function GenreInsights({ range }: { range: GenreRangeKey }) {
       .map(([key]) => key);
     const topSet = new Set(topKeys);
     const hasOther = totals.size > topKeys.length;
-    const series: CombinationSeries[] = topKeys.map((key, index) => ({
+    const series: CombinationSeries[] = topKeys.map((key) => ({
       key,
       label: totals.get(key)!.label,
-      color: GENRE_HUES[index % GENRE_HUES.length],
+      color: genreColor(totals.get(key)!.label),
     }));
     if (hasOther) {
       series.push({ key: "other-combinations", label: "Other", color: tokens.colors.inkSoft });
@@ -235,6 +236,7 @@ export function GenreInsights({ range }: { range: GenreRangeKey }) {
             previous={rankings.genres.previous}
             currentAt={rankings.currentAt}
             previousAt={rankings.previousAt}
+            previousByCategory={rankings.previousByCategory}
             combinations={false}
           />
           <GenreRankingTable
@@ -244,6 +246,7 @@ export function GenreInsights({ range }: { range: GenreRangeKey }) {
             previous={rankings.combinations.previous}
             currentAt={rankings.currentAt}
             previousAt={rankings.previousAt}
+            previousByCategory={rankings.previousByCategory}
             combinations
           />
         </>
@@ -259,6 +262,7 @@ function GenreRankingTable({
   previous,
   currentAt,
   previousAt,
+  previousByCategory,
   combinations,
 }: {
   title: string;
@@ -267,6 +271,7 @@ function GenreRankingTable({
   previous: GenreRankingEntry[];
   currentAt: string;
   previousAt: string | null;
+  previousByCategory: Record<string, string | null>;
   combinations: boolean;
 }) {
   const currentTop = current.slice(0, RANKING_LIMIT);
@@ -279,6 +284,12 @@ function GenreRankingTable({
   const goers = previousAt
     ? previousTop.filter((entry) => !currentRanks.has(entry.key) || currentRanks.get(entry.key)! > RANKING_LIMIT)
     : [];
+  const baselineTimestamps = Object.values(previousByCategory).filter(
+    (timestamp): timestamp is string => timestamp !== null,
+  );
+  const categoryBaselinesDiffer =
+    Object.values(previousByCategory).some((timestamp) => timestamp !== baselineTimestamps[0]) ||
+    Object.values(previousByCategory).some((timestamp) => timestamp === null);
 
   return (
     <section aria-label={title} className="border border-hairline border-rule-strong bg-paper">
@@ -348,8 +359,20 @@ function GenreRankingTable({
       )}
       <p className="border-t border-hairline border-rule px-4 py-2 text-xs text-ink-faint">
         Current: {formatUtc(currentAt)}
-        {previousAt ? ` · Compared with: ${formatUtc(previousAt)}` : ""}
+        {previousAt ? ` · Newest baseline: ${formatUtc(previousAt)}` : ""}
       </p>
+      {categoryBaselinesDiffer && (
+        <div className="border-t border-hairline border-rule px-4 py-2 text-xs text-ink-faint">
+          <span className="font-medium text-ink-soft">Category baselines:</span>{" "}
+          {Object.entries(previousByCategory).map(([category, timestamp], index) => (
+            <span key={category}>
+              {index > 0 ? " · " : ""}
+              {CATEGORY_LABELS[category as ChartCategory] ?? category}:{" "}
+              {timestamp ? formatUtc(timestamp) : "No baseline observation"}
+            </span>
+          ))}
+        </div>
+      )}
     </section>
   );
 }

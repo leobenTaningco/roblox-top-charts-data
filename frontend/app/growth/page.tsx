@@ -13,7 +13,7 @@ import { GameGrowthChartContainer } from "@/components/GameGrowthChart";
 import { GenreGrowthChartContainer } from "@/components/GenreGrowthChart";
 
 export default function GrowthPage() {
-  const [range, setRange] = useState<HistoryRangeKey>("3d");
+  const [range, setRange] = useState<HistoryRangeKey>("1w");
   const [growers, setGrowers] = useState<GameGrowth[]>([]);
   const [losers, setLosers] = useState<GameGrowth[]>([]);
   const [byGenre, setByGenre] = useState<GenreMarketGrowth[]>([]);
@@ -66,14 +66,6 @@ export default function GrowthPage() {
     };
   }, [range]);
 
-  if (error) {
-    return (
-      <div className="min-h-64 p-8 text-red-500">
-        <p>{error}</p>
-      </div>
-    );
-  }
-
   const rangeLabel = rangeLabels[range];
 
   return (
@@ -82,7 +74,44 @@ export default function GrowthPage() {
         <h1 className="text-base font-semibold uppercase tracking-wide text-ink">
           Growth — {rangeLabel}
         </h1>
+        <div
+          role="radiogroup"
+          aria-label="Growth comparison range"
+          className="flex flex-wrap gap-1"
+        >
+          {HISTORY_RANGES.map((r) => (
+            <button
+              key={r.key}
+              role="radio"
+              aria-checked={range === r.key}
+              tabIndex={range === r.key ? 0 : -1}
+              type="button"
+              onClick={() => setRange(r.key)}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                event.preventDefault();
+                const index = HISTORY_RANGES.findIndex((item) => item.key === range);
+                const step = event.key === "ArrowRight" ? 1 : -1;
+                const next = HISTORY_RANGES[(index + step + HISTORY_RANGES.length) % HISTORY_RANGES.length];
+                setRange(next.key);
+              }}
+              className={`border-hairline px-2.5 py-1 text-data ${
+                range === r.key
+                  ? "border-rule-strong bg-paper-deep font-semibold text-ink"
+                  : "border-transparent text-ink-faint hover:text-ink"
+              }`}
+            >
+              {rangeLabels[r.key]}
+            </button>
+          ))}
+        </div>
       </div>
+
+      {error && (
+        <p role="alert" className="mb-4 border-hairline border-rule-strong bg-paper p-4 text-data text-loss">
+          Couldn&apos;t load growth data: {error}
+        </p>
+      )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Games growth chart */}
@@ -106,23 +135,6 @@ export default function GrowthPage() {
         </div>
       </div>
 
-      {/* Range toggle */}
-      <div className="mt-6 flex gap-1">
-        {HISTORY_RANGES.map((r) => (
-          <button
-            key={r.key}
-            role="radio"
-            aria-checked={range === r.key}
-            type="button"
-            onClick={() => setRange(r.key)}
-            className={`border-${range === r.key ? "rule-strong" : "transparent"} ${
-              range === r.key ? "bg-paper-deep font-semibold text-ink" : "text-ink-faint hover:text-ink"
-            } transition-colors`}
-          >
-            {r.label}
-          </button>
-        ))}
-      </div>
     </div>
   );
 }
