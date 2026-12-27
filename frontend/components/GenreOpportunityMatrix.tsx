@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   CartesianGrid,
   Cell,
@@ -12,14 +12,15 @@ import {
   XAxis,
   YAxis,
   ZAxis,
+  LabelList,
 } from "recharts";
 import {
   getGenreOpportunityMatrix,
   type GenreOpportunity,
   type GenreOpportunityMatrix as GenreOpportunityMatrixData,
 } from "@/lib/queries";
-import { formatCompact, formatCount, formatUtc } from "@/lib/format";
-import { HISTORY_RANGES, type HistoryRangeKey } from "@/lib/types";
+import { formatCompact, formatCount, formatUtcDateTime } from "@/lib/format";
+import { CHART_CATEGORIES, CATEGORY_LABELS, HISTORY_RANGES, type ChartCategory, type HistoryRangeKey } from "@/lib/types";
 import { tokens } from "@/lib/tokens";
 
 const GROWTH_COLORS = {
@@ -30,7 +31,7 @@ const GROWTH_COLORS = {
 
 const GROWTH_STATUS_LABELS: Record<GenreOpportunity["growth_status"], string> = {
   available: "",
-  "no-baseline": "No shared baseline snapshot",
+  "no-baseline": "No baseline snapshot",
   "no-interval": "No interval between snapshots",
   "small-sample": "Fewer than 5 paired games",
   "zero-market-baseline": "Tracked-market baseline is zero",
@@ -38,10 +39,13 @@ const GROWTH_STATUS_LABELS: Record<GenreOpportunity["growth_status"], string> = 
 };
 
 export function GenreOpportunityMatrix() {
-  const [range, setRange] = useState<HistoryRangeKey>("3d");
+  const [range, setRange] = useState<HistoryRangeKey>("1w");
   const [matrix, setMatrix] = useState<GenreOpportunityMatrixData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  type OpportunitySortKey = "genre" | "games" | "players" | "median" | "growth" | "paired";
+  const [sortKey, setSortKey] = useState<OpportunitySortKey>("players");
+  const [sortAsc, setSortAsc] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -68,6 +72,49 @@ export function GenreOpportunityMatrix() {
   }, [range]);
 
   const rangeLabel = HISTORY_RANGES.find((item) => item.key === range)?.label ?? range;
+  const RANGE_LABELS: Record<HistoryRangeKey, string> = {
+    "3h": "3 hours",
+    "1d": "Daily",
+    "3d": "3 days",
+    "1w": "Weekly",
+    "1mo": "Monthly",
+  };
+  const sortedGenres = useMemo(() => {
+    if (!matrix) return [];
+    return [...matrix.genres].sort((a, b) => {
+      let result = 0;
+      if (sortKey === "genre") result = a.genre.localeCompare(b.genre);
+      if (sortKey === "games") result = a.game_count - b.game_count;
+      if (sortKey === "players") result = a.total_players - b.total_players;
+      if (sortKey === "median") result = a.median_players - b.median_players;
+      if (sortKey === "growth") result = (a.relative_growth_pp ?? -Infinity) - (b.relative_growth_pp ?? -Infinity);
+      if (sortKey === "paired") result = a.paired_game_count - b.paired_game_count;
+      return sortAsc ? result : -result;
+    });
+  }, [matrix, sortKey, sortAsc]);
+
+  function sortOpportunity(key: OpportunitySortKey) {
+    if (sortKey === key) setSortAsc((value) => !value);
+    else {
+      setSortKey(key);
+      setSortAsc(key === "genre");
+    }
+  }
+
+  function SortHeader({ label, column }: { label: string; column: OpportunitySortKey }) {
+    const active = sortKey === column;
+    return (
+      <th
+        scope="col"
+        aria-sort={active ? (sortAsc ? "ascending" : "descending") : "none"}
+        className="px-4 py-2 text-right font-medium"
+      >
+        <button type="button" onClick={() => sortOpportunity(column)} className="hover:text-accent">
+          {label}{active ? (sortAsc ? " ▲" : " ▼") : ""}
+        </button>
+      </th>
+    );
+  }
 
   return (
     <section className="space-y-4">
@@ -82,14 +129,23 @@ export function GenreOpportunityMatrix() {
             type="button"
             role="radio"
             aria-checked={range === item.key}
+            tabIndex={range === item.key ? 0 : -1}
             onClick={() => setRange(item.key)}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              event.preventDefault();
+              const index = HISTORY_RANGES.findIndex((option) => option.key === range);
+              const step = event.key === "ArrowRight" ? 1 : -1;
+              const next = HISTORY_RANGES[(index + step + HISTORY_RANGES.length) % HISTORY_RANGES.length];
+              setRange(next.key);
+            }}
             className={`border px-3 py-1.5 text-data transition-colors ${
               range === item.key
                 ? "border-rule-strong bg-paper-deep font-semibold text-ink"
                 : "border-transparent text-ink-faint hover:text-ink"
             }`}
           >
-            {item.label}
+            {RANGE_LABELS[item.key]}
           </button>
         ))}
       </div>
@@ -104,12 +160,16 @@ export function GenreOpportunityMatrix() {
             Bubble size: median concurrent players per game.
           </p>
           <p className="mt-1 text-xs leading-relaxed text-ink-faint">
-            The four chart categories are combined at one timestamp shared by all categories.
-            A game listed in multiple categories counts once per snapshot; its row with the
-            highest player count is used (fixed category order breaks ties). Growth compares
-            games present at both selected snapshots and shows the genre growth rate minus
-            paired tracked-market growth; genres with fewer than five paired games have no
-            growth color. Zero-player games remain in the count and median.
+            Linear axes: both X and Y scales increase evenly. Bubble area/size represents median
+            concurrent players per tracked game; larger bubbles mean a higher genre median.
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-ink-faint">
+            Each category contributes its latest observation at or before each endpoint; actual
+            category times can differ and are listed below. A game listed in multiple categories
+            counts once per endpoint, using its highest player count (fixed category order breaks
+            ties). Growth matches game IDs across endpoint samples and shows genre growth minus
+            paired tracked-market growth; genres with fewer than five paired games have no growth
+            color. Zero-player games remain in the count and median.
           </p>
         </header>
 
@@ -121,7 +181,7 @@ export function GenreOpportunityMatrix() {
           </p>
         ) : !matrix || matrix.genres.length === 0 ? (
           <p className="p-6 text-data text-ink-soft">
-            No shared category snapshot is available for this range.
+            No category snapshot data is available for this range.
           </p>
         ) : (
           <>
@@ -171,6 +231,12 @@ export function GenreOpportunityMatrix() {
                     {matrix.genres.map((genre) => (
                       <Cell key={genre.genre} fill={growthColor(genre)} fillOpacity={0.78} />
                     ))}
+                    <LabelList
+                      dataKey="genre"
+                      position="top"
+                      fill={tokens.colors.inkSoft}
+                      fontSize={10}
+                    />
                   </Scatter>
                 </ScatterChart>
               </ResponsiveContainer>
@@ -193,16 +259,18 @@ export function GenreOpportunityMatrix() {
               <table className="w-full text-data">
                 <thead>
                   <tr className="border-b border-hairline border-rule-strong text-left text-ink-faint">
-                    <th scope="col" className="px-4 py-2 font-medium">Genre</th>
-                    <th scope="col" className="px-4 py-2 text-right font-medium">Tracked games</th>
-                    <th scope="col" className="px-4 py-2 text-right font-medium">Total concurrent players</th>
-                    <th scope="col" className="px-4 py-2 text-right font-medium">Median players / game</th>
-                    <th scope="col" className="px-4 py-2 text-right font-medium">Relative growth</th>
-                    <th scope="col" className="px-4 py-2 text-right font-medium">Paired games</th>
+                    <th scope="col" aria-sort={sortKey === "genre" ? (sortAsc ? "ascending" : "descending") : "none"} className="px-4 py-2 font-medium">
+                      <button type="button" onClick={() => sortOpportunity("genre")} className="hover:text-accent">Genre{sortKey === "genre" ? (sortAsc ? " ▲" : " ▼") : ""}</button>
+                    </th>
+                    <SortHeader label="Tracked games" column="games" />
+                    <SortHeader label="Total concurrent players" column="players" />
+                    <SortHeader label="Median players / game" column="median" />
+                    <SortHeader label="Relative growth" column="growth" />
+                    <SortHeader label="Paired games" column="paired" />
                   </tr>
                 </thead>
                 <tbody className="font-mono tabular-nums">
-                  {matrix.genres.map((genre) => (
+                  {sortedGenres.map((genre) => (
                     <tr key={genre.genre} className="border-b border-hairline border-rule last:border-b-0">
                       <td className="px-4 py-2 font-medium text-ink">{genre.genre}</td>
                       <td className="px-4 py-2 text-right text-ink">{formatCount(genre.game_count)}</td>
@@ -221,8 +289,13 @@ export function GenreOpportunityMatrix() {
             </div>
 
             <p className="border-t border-hairline border-rule px-4 py-2 text-xs text-ink-faint">
-              {`Current shared snapshot: ${matrix.current_at ? formatUtc(matrix.current_at) : "unavailable"}`}
-              {` · ${rangeLabel} comparison baseline: ${matrix.baseline_at ? formatUtc(matrix.baseline_at) : "unavailable"}`}
+              <span className="font-semibold text-ink-soft">Current category snapshots:</span>{" "}
+              {formatSnapshotTimes(matrix.current_by_category)}
+              <br />
+              <span className="font-semibold text-ink-soft">
+                {rangeLabel} baselines at or before range start:
+              </span>{" "}
+              {formatSnapshotTimes(matrix.baseline_by_category)}
             </p>
           </>
         )}
@@ -237,6 +310,13 @@ export function GenreOpportunityMatrix() {
       </p>
     </section>
   );
+}
+
+function formatSnapshotTimes(snapshots: Record<ChartCategory, string | null>): string {
+  return CHART_CATEGORIES.map((category) => {
+    const timestamp = snapshots[category];
+    return `${CATEGORY_LABELS[category]} ${timestamp ? formatUtcDateTime(timestamp) : "unavailable"}`;
+  }).join(" · ");
 }
 
 function OpportunityTooltip({

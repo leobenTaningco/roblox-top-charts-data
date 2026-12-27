@@ -12,13 +12,13 @@ export const CHART_CATEGORIES = [
   "top-earning",
 ] as const;
 
-export const DEFAULT_HISTORY_RANGE = "3d" as const;
+export const DEFAULT_HISTORY_RANGE = "1w" as const;
 
 /** History granularity options, in the order the user cycles through them. */
 export const HISTORY_RANGES = [
-  { key: "3h", label: "Every 3 hours", hours: 3 },
+  { key: "3h", label: "3 hours", hours: 3 },
   { key: "1d", label: "Daily", hours: 24 },
-  { key: "3d", label: "Every 3 days", hours: 72 },
+  { key: "3d", label: "3 days", hours: 72 },
   { key: "1w", label: "Weekly", hours: 168 },
   { key: "1mo", label: "Monthly", hours: 720 },
 ] as const;

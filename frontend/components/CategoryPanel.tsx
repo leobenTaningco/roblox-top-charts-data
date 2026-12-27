@@ -16,12 +16,14 @@ export function CategoryPanel({
   category,
   games,
   snapshotTime,
+  previousTime,
   exited,
   error,
 }: {
   category: ChartCategory;
   games: RankedGame[] | null;
   snapshotTime: string | null;
+  previousTime: string | null;
   exited?: ExitedGame[];
   error?: string | null;
 }) {
@@ -52,6 +54,15 @@ export function CategoryPanel({
             </span>
           )}
         </div>
+        {snapshotTime && (
+          <p className="mt-1 text-data text-ink-faint">
+            Player count is concurrent players observed at this snapshot.{" "}
+            {previousTime
+              ? `Δ compares with this category's previous snapshot at ${formatUtcTime(previousTime)} UTC.`
+              : "No previous category snapshot is available for Δ."}
+            {" "}Positions are derived from player counts, not Roblox&apos;s official rank.
+          </p>
+        )}
       </header>
 
       {/* States: error, empty, loaded */}

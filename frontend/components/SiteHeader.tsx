@@ -26,6 +26,7 @@ export function SiteHeader() {
   const [searchError, setSearchError] = useState(false);
   const [activeSearchIndex, setActiveSearchIndex] = useState(-1);
   const searchRef = useRef<HTMLDivElement>(null);
+  const chartsRef = useRef<HTMLDivElement>(null);
 
   // Close open menus when navigating.
   useEffect(() => {
@@ -74,9 +75,19 @@ export function SiteHeader() {
       if (event.target instanceof Node && !searchRef.current?.contains(event.target)) {
         setSearchOpen(false);
       }
+      if (event.target instanceof Node && !chartsRef.current?.contains(event.target)) {
+        setChartsOpen(false);
+      }
+    }
+    function dismissChartsOnEscape(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape") setChartsOpen(false);
     }
     document.addEventListener("pointerdown", dismissOutsideSearch);
-    return () => document.removeEventListener("pointerdown", dismissOutsideSearch);
+    document.addEventListener("keydown", dismissChartsOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutsideSearch);
+      document.removeEventListener("keydown", dismissChartsOnEscape);
+    };
   }, []);
 
   function navigateToGame(game: GameSearchResult) {
@@ -106,7 +117,7 @@ export function SiteHeader() {
 
   return (
     <header className="border-b-hairline border-rule-strong bg-paper">
-      <div className="mx-auto flex max-w-[1400px] items-center gap-6 px-6 py-3">
+      <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-3 px-4 py-3 sm:px-6 md:flex-nowrap md:gap-6">
         {/* Wordmark */}
         <Link href="/" className="flex items-baseline gap-2 no-underline">
           <span className="font-mono text-sm font-semibold uppercase tracking-widest text-ink">
@@ -118,7 +129,10 @@ export function SiteHeader() {
         </Link>
 
         {/* Primary nav */}
-        <nav aria-label="Primary" className="flex items-center gap-1 text-data">
+        <nav
+          aria-label="Primary"
+          className="order-3 flex w-full items-center gap-1 overflow-x-auto text-data md:order-none md:w-auto md:overflow-visible"
+        >
           {NAV_ITEMS.map((item) => {
             const active =
               item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
@@ -139,7 +153,7 @@ export function SiteHeader() {
           })}
 
           {/* Charts menu */}
-          <div className="relative">
+          <div className="relative" ref={chartsRef}>
             <button
               type="button"
               aria-expanded={chartsOpen}
@@ -170,8 +184,8 @@ export function SiteHeader() {
           </div>
         </nav>
 
-        <div className="ml-auto flex items-center gap-4">
-          <div className="relative hidden md:block" ref={searchRef}>
+        <div className="ml-auto flex w-full flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-end md:w-auto">
+          <div className="relative w-full sm:w-auto" ref={searchRef}>
             <label className="flex items-center gap-2">
               <span className="sr-only">Search games by name</span>
               <input
@@ -194,7 +208,7 @@ export function SiteHeader() {
                   if (searchQuery.trim().length >= 2) setSearchOpen(true);
                 }}
                 onKeyDown={handleSearchKeyDown}
-                className="w-48 border-hairline border-rule-strong bg-ground px-2.5 py-1.5 font-mono text-data placeholder:text-ink-faint"
+                className="w-full border-hairline border-rule-strong bg-ground px-2.5 py-1.5 font-mono text-data placeholder:text-ink-faint sm:w-48"
               />
             </label>
             {searchOpen && searchQuery.trim().length >= 2 && (

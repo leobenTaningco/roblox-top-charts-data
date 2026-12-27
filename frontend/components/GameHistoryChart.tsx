@@ -10,8 +10,14 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { HISTORY_RANGES, type GameStatRow, type HistoryRangeKey } from "@/lib/types";
-import { resolveHistoryRange } from "@/lib/queries";
+import {
+  CATEGORY_LABELS,
+  HISTORY_RANGES,
+  type ChartCategory,
+  type GameStatRow,
+  type HistoryRangeKey,
+} from "@/lib/types";
+import { dedupeHistoryRows, resolveHistoryRange } from "@/lib/queries";
 import { formatCount, formatCompact, formatUtcTime, formatUtc } from "@/lib/format";
 import { tokens } from "@/lib/tokens";
 
@@ -21,13 +27,13 @@ interface TimelinePoint {
   t: number;
   label: string;
   full: string;
+  category: string;
   players: number;
 }
 
 /**
- * One game's player-count timeline within the selected range. A game may sit
- * in several chart categories; its rows at the same scrape pass carry the same
- * counts, so near-duplicate stamps collapse to one point per snapshot window.
+ * One game's player-count timeline within the selected range. Rows shared by
+ * multiple chart categories are deduplicated through the query export.
  */
 export function GameHistoryChart({ rows, range }: { rows: GameStatRow[]; range: HistoryRangeKey }) {
   const [showTable, setShowTable] = useState(false);
@@ -37,20 +43,13 @@ export function GameHistoryChart({ rows, range }: { rows: GameStatRow[]; range: 
     const { fromUtc } = resolveHistoryRange(range);
     const cutoff = Date.parse(fromUtc);
     const inRange = rows.filter((r) => new Date(r.scraped_at).getTime() >= cutoff);
-    // Collapse rows that share a ~snapshot window (same minute): identical
-    // counts across categories become one point.
-    const byMinute = new Map<string, GameStatRow>();
-    for (const r of inRange) {
-      const key = r.scraped_at.slice(0, 16); // minute bucket
-      const prev = byMinute.get(key);
-      if (!prev || r.scraped_at > prev.scraped_at) byMinute.set(key, r);
-    }
-    const points: TimelinePoint[] = [...byMinute.values()]
+    const points: TimelinePoint[] = dedupeHistoryRows(inRange)
       .sort((a, b) => a.scraped_at.localeCompare(b.scraped_at))
       .map((r) => ({
         t: new Date(r.scraped_at).getTime(),
         label: formatUtcTime(r.scraped_at),
         full: formatUtc(r.scraped_at),
+        category: CATEGORY_LABELS[r.chart_category as ChartCategory] ?? r.chart_category,
         players: r.current_player_count,
       }));
     return { points, empty: points.length === 0 };
@@ -142,6 +141,7 @@ function HistoryTooltip(props: {
         <span className="font-semibold tabular-nums text-ink">{formatCount(point.players)}</span>
         <span className="text-ink-faint">players</span>
       </div>
+      <div className="mt-0.5 text-ink-faint">Chart: {point.category}</div>
     </div>
   );
 }
@@ -153,13 +153,15 @@ function TableView({ points }: { points: TimelinePoint[] }) {
         <thead>
           <tr className="border-b-hairline border-rule-strong text-left text-ink-faint">
             <th scope="col" className="px-4 py-1.5 font-medium">Timestamp (UTC)</th>
+            <th scope="col" className="px-4 py-1.5 font-medium">Chart</th>
             <th scope="col" className="px-4 py-1.5 text-right font-medium">Players</th>
           </tr>
         </thead>
         <tbody className="font-mono tabular-nums">
           {[...points].reverse().map((p) => (
-            <tr key={p.t} className="border-b-hairline border-rule last:border-b-0">
+            <tr key={`${p.t}-${p.category}-${p.players}`} className="border-b-hairline border-rule last:border-b-0">
               <td className="px-4 py-1 text-ink-soft">{p.full}</td>
+              <td className="px-4 py-1 text-ink-faint">{p.category}</td>
               <td className="px-4 py-1 text-right text-ink">{formatCount(p.players)}</td>
             </tr>
           ))}

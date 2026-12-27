@@ -38,9 +38,11 @@ interface GenreRow {
 export function GenreChart({
   genres,
   currentGenre,
+  error,
 }: {
   genres: GenreStat[] | null;
   currentGenre: string | null;
+  error?: string | null;
 }) {
   const [showTable, setShowTable] = useState(false);
 
@@ -73,7 +75,11 @@ export function GenreChart({
         </button>
       </div>
 
-      {!genres ? (
+      {error ? (
+        <div role="alert" className="p-6 text-data text-loss">
+          Couldn&apos;t load genre data: {error}
+        </div>
+      ) : !genres ? (
         <div className="p-6 text-data text-ink-soft">Loading genre data…</div>
       ) : rows.length === 0 ? (
         <div className="p-6 text-data text-ink-soft">No genre data available.</div>

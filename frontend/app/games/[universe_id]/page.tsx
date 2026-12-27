@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
   HISTORY_RANGES,
-  DEFAULT_HISTORY_RANGE,
+  CATEGORY_LABELS,
+  type ChartCategory,
   type GameEnrichment,
   type GameStatRow,
   type HistoryRangeKey,
@@ -16,7 +17,7 @@ import {
   fetchGameEnrichmentById,
   type GenreStat,
 } from "@/lib/queries";
-import { formatCount, formatUtc, likeRatio } from "@/lib/format";
+import { formatCount, formatUtc, formatUtcTime, likeRatio } from "@/lib/format";
 import { GameHistoryChart } from "@/components/GameHistoryChart";
 import { GenreChart } from "@/components/GenreChart";
 import { GenreTrendChart } from "@/components/GenreTrendChart";
@@ -40,8 +41,10 @@ export default function GameDetailPage() {
   const [rows, setRows] = useState<GameStatRow[] | null>(null);
   const [genres, setGenres] = useState<GenreStat[] | null>(null);
   const [enrichment, setEnrichment] = useState<GameEnrichment | null>(null);
+  const [genreError, setGenreError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [range, setRange] = useState<HistoryRangeKey>(DEFAULT_HISTORY_RANGE);
+  const [range, setRange] = useState<HistoryRangeKey>("1w");
+  const [genreTrendRange, setGenreTrendRange] = useState<HistoryRangeKey>("1w");
 
   const universeId = Number(params.universe_id);
 
@@ -60,10 +63,16 @@ export default function GameDetailPage() {
       });
     getGenreAggregations()
       .then((g) => {
-        if (!cancelled) setGenres(g);
+        if (!cancelled) {
+          setGenres(g);
+          setGenreError(null);
+        }
       })
-      .catch(() => {
-        if (!cancelled) setGenres([]);
+      .catch((err: Error) => {
+        if (!cancelled) {
+          setGenres(null);
+          setGenreError(err.message ?? "Couldn’t load genre data.");
+        }
       });
     fetchGameEnrichmentById(universeId)
       .then((e) => {
@@ -150,7 +159,7 @@ export default function GameDetailPage() {
                         : "border-transparent text-ink-faint hover:text-ink"
                     }`}
                   >
-                    {r.key}
+                    {rangeLabel(r.key)}
                   </button>
                 ))}
               </div>
@@ -158,23 +167,48 @@ export default function GameDetailPage() {
             <GameHistoryChart rows={rows} range={range} />
           </section>
 
+          <GamePresence rows={rows} />
+
           {/* Genre landscape: total players + like ratio per genre_l1. */}
           <section aria-labelledby="genre-heading" className="mt-6">
             <h2 id="genre-heading" className="text-sm font-semibold uppercase tracking-wide text-ink">
               Genre landscape
             </h2>
-            <GenreChart genres={genres} currentGenre={enrichment?.genre_l1 ?? summary!.latest.genre_l1} />
+            <GenreChart
+              genres={genres}
+              currentGenre={enrichment?.genre_l1 ?? summary!.latest.genre_l1}
+              error={genreError}
+            />
           </section>
 
           {/* Genre popularity over time — scoped by the same range toggle as the timeline above. */}
           <section aria-labelledby="genre-trend-heading" className="mt-6">
-            <h2 id="genre-trend-heading" className="text-sm font-semibold uppercase tracking-wide text-ink">
-              Genre trend
-              <span className="ml-2 font-mono text-data font-normal normal-case text-ink-faint">
-                {rangeLabel(range)}
-              </span>
-            </h2>
-            <GenreTrendChart range={range} />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="genre-trend-heading" className="text-sm font-semibold uppercase tracking-wide text-ink">
+                Genre trend
+                <span className="ml-2 font-mono text-data font-normal normal-case text-ink-faint">
+                  {rangeLabel(genreTrendRange)}
+                </span>
+              </h2>
+              <div role="group" aria-label="Genre trend history range" className="flex flex-wrap gap-1">
+                {HISTORY_RANGES.map((r) => (
+                  <button
+                    key={r.key}
+                    type="button"
+                    onClick={() => setGenreTrendRange(r.key)}
+                    aria-pressed={genreTrendRange === r.key}
+                    className={`border-hairline px-2.5 py-1 font-mono text-data tabular-nums ${
+                      genreTrendRange === r.key
+                        ? "border-rule-strong bg-paper-deep font-semibold text-ink"
+                        : "border-transparent text-ink-faint hover:text-ink"
+                    }`}
+                  >
+                    {rangeLabel(r.key)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <GenreTrendChart range={genreTrendRange} />
           </section>
         </>
       )}
@@ -183,7 +217,64 @@ export default function GameDetailPage() {
 }
 
 function rangeLabel(key: HistoryRangeKey): string {
-  return HISTORY_RANGES.find((r) => r.key === key)?.label ?? key;
+  const labels: Record<HistoryRangeKey, string> = {
+    "3h": "3 hours",
+    "1d": "Daily",
+    "3d": "3 days",
+    "1w": "Weekly",
+    "1mo": "Monthly",
+  };
+  return labels[key];
+}
+
+function GamePresence({ rows }: { rows: GameStatRow[] }) {
+  const latestByCategory = new Map<string, GameStatRow>();
+  for (const row of rows) {
+    const latest = latestByCategory.get(row.chart_category);
+    if (!latest || row.scraped_at > latest.scraped_at) latestByCategory.set(row.chart_category, row);
+  }
+  const presence = [...latestByCategory.values()].sort((a, b) =>
+    a.chart_category.localeCompare(b.chart_category),
+  );
+
+  return (
+    <section aria-labelledby="presence-heading" className="mt-6 border-hairline border-rule-strong bg-paper">
+      <header className="border-b-hairline border-rule px-4 py-3">
+        <h2 id="presence-heading" className="text-sm font-semibold uppercase tracking-wide text-ink">
+          Latest observed chart presence
+        </h2>
+        <p className="mt-1 text-data text-ink-faint">
+          Latest archived membership observation by category. Absence from a chart is not evidence that a game launched or shut down.
+        </p>
+      </header>
+      {presence.length === 0 ? (
+        <p className="p-4 text-data text-ink-faint">No chart-presence observations available.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-data">
+            <thead>
+              <tr className="border-b-hairline border-rule text-left text-ink-faint">
+                <th scope="col" className="px-4 py-2 font-medium">Chart category</th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">Last observed players</th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">Observed at (UTC)</th>
+              </tr>
+            </thead>
+            <tbody className="font-mono tabular-nums">
+              {presence.map((row) => (
+                <tr key={row.chart_category} className="border-b-hairline border-rule last:border-b-0">
+                  <td className="px-4 py-2 text-ink-soft">
+                    {CATEGORY_LABELS[row.chart_category as ChartCategory] ?? row.chart_category}
+                  </td>
+                  <td className="px-4 py-2 text-right text-ink">{formatCount(row.current_player_count)}</td>
+                  <td className="px-4 py-2 text-right text-ink-faint">{formatUtcTime(row.scraped_at)} UTC</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
 }
 
 function GameHeader({
@@ -217,7 +308,7 @@ function GameHeader({
       </div>
       <dl className="grid grid-cols-2 gap-px bg-rule-strong sm:grid-cols-3 lg:grid-cols-6">
         <Stat label="Players now" value={formatCount(summary.latest.current_player_count)} />
-        <Stat label="All-time peak" value={formatCount(summary.peak)} />
+        <Stat label="Peak (archived)" value={formatCount(summary.peak)} />
         <Stat label="Upvotes" value={formatCount(summary.up)} />
         <Stat label="Downvotes" value={formatCount(summary.down)} />
         <Stat label="Like ratio" value={ratio === null ? "—" : `${ratio}%`} />
@@ -225,8 +316,8 @@ function GameHeader({
         <Stat label="Genre" value={enrichment?.genre_l1 ?? summary.latest.genre_l1 ?? "—"} />
         <Stat label="Subgenre" value={enrichment?.genre_l2 ?? "—"} />
         <Stat label="Platforms" value={platformList.length > 0 ? platformList.join(", ") : "—"} />
-        <Stat label="First seen" value={formatUtc(summary.firstSeen)} valueClass="font-mono text-data" />
-        <Stat label="Last seen" value={formatUtc(summary.latest.scraped_at)} valueClass="font-mono text-data" />
+        <Stat label="First observed" value={formatUtc(summary.firstSeen)} valueClass="font-mono text-data" />
+        <Stat label="Last observed" value={formatUtc(summary.latest.scraped_at)} valueClass="font-mono text-data" />
         <Stat label="Universe ID" value={String(universeId)} valueClass="font-mono text-data" />
       </dl>
     </header>

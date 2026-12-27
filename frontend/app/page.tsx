@@ -61,28 +61,15 @@ export default function OverviewPage() {
     };
   }, []);
 
-  // Movers: every ranked game with movement, scoped to its category's own
-  // comparison basis. Entered games move by their full count (they were at 0
-  // for this chart); all rows carry the previous-snapshot stamp per category.
+  // Continuing games only are player-movement observations. Entrants and exits
+  // are separate category-presence events and must not use an invented baseline.
   const moverRows: MoverRow[] = useMemo(() => {
     const rows: MoverRow[] = [];
     for (const category of CHART_CATEGORIES) {
       const snap = snaps[category];
       if (!snap || errors[category]) continue;
       for (const g of snap.games) {
-        if (g.entered) {
-          rows.push({
-            universe_id: g.universe_id,
-            game_name: g.game_name,
-            category,
-            current_player_count: g.current_player_count,
-            player_delta: g.current_player_count,
-            compared_at: snap.previousAt ?? snap.currentAt,
-            entered: true,
-            enrichment: g.enrichment,
-            enrichment_status: g.enrichment_status,
-          });
-        } else if (g.player_delta !== null) {
+        if (!g.entered && g.player_delta !== null) {
           rows.push({
             universe_id: g.universe_id,
             game_name: g.game_name,
@@ -90,6 +77,7 @@ export default function OverviewPage() {
             current_player_count: g.current_player_count,
             player_delta: g.player_delta,
             compared_at: snap.previousAt ?? snap.currentAt,
+            current_at: snap.currentAt,
             entered: false,
             enrichment: g.enrichment,
             enrichment_status: g.enrichment_status,
@@ -99,6 +87,37 @@ export default function OverviewPage() {
     }
     return rows.sort((a, b) => Math.abs(b.player_delta) - Math.abs(a.player_delta)).slice(0, 12);
   }, [snaps, errors]);
+
+  const entrants = useMemo(
+    () =>
+      CHART_CATEGORIES.flatMap((category) =>
+        (snaps[category]?.games ?? [])
+          .filter((game) => game.entered)
+          .map((game) => ({
+            universe_id: game.universe_id,
+            game_name: game.game_name,
+            category,
+            current_player_count: game.current_player_count,
+            observed_at: snaps[category]?.currentAt ?? "",
+            enrichment: game.enrichment,
+            enrichment_status: game.enrichment_status,
+          })),
+      ),
+    [snaps],
+  );
+
+  const exits = useMemo(
+    () =>
+      CHART_CATEGORIES.flatMap((category) =>
+        (snaps[category]?.exited ?? []).map((game) => ({
+          ...game,
+          category,
+          absent_at: snaps[category]?.currentAt ?? "",
+          previous_at: snaps[category]?.previousAt ?? null,
+        })),
+      ),
+    [snaps],
+  );
 
   // Cross-category overlap: distinct games on 2+ charts right now.
   const overlap = useMemo(() => {
@@ -126,10 +145,12 @@ export default function OverviewPage() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       <div className="mb-5 flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-base font-semibold uppercase tracking-wide text-ink">The charts, right now</h1>
+        <h1 className="text-base font-semibold uppercase tracking-wide text-ink">Tracked charts, latest observations</h1>
         {overlap.total > 0 && (
           <p className="text-data text-ink-soft">
-            {overlap.multi} of {overlap.total} charted games appear on more than one chart.
+            <span className="font-mono tabular-nums">{overlap.multi}</span> of{" "}
+            <span className="font-mono tabular-nums">{overlap.total}</span> games in the latest category
+            cohorts appear on more than one chart.
           </p>
         )}
       </div>
@@ -141,6 +162,7 @@ export default function OverviewPage() {
             category={category}
             games={snaps[category]?.games ?? null}
             snapshotTime={snaps[category]?.currentAt ?? null}
+            previousTime={snaps[category]?.previousAt ?? null}
             exited={exitedByCategory[category]}
             error={errors[category] ?? null}
           />
@@ -148,7 +170,12 @@ export default function OverviewPage() {
       </div>
 
       <div className="mt-6">
-        <MoversTable rows={moverRows} loading={loading} />
+        <MoversTable
+          rows={moverRows}
+          entrants={entrants}
+          exits={exits}
+          loading={loading}
+        />
       </div>
     </div>
   );

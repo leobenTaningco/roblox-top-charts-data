@@ -232,17 +232,16 @@ function GenreGrowthTooltip({
     <div className="border-hairline border-rule-strong bg-ground px-2.5 py-1.5 font-mono text-data shadow">
       <div className="text-ink-soft">{genre.genre_l1}</div>
       <div className="mt-0.5 font-semibold tabular-nums text-ink">
-        {formatPercentagePoints(genre.percentage_point_difference)} vs. market
+        Growth-rate difference vs. market: {formatPercentagePoints(genre.percentage_point_difference)}
       </div>
       <div className="text-ink-faint">
-        Genre {formatGrowthRate(genre.growth_rate)} · Market{" "}
-        {formatGrowthRate(genre.market_growth_rate)}
+        Genre growth rate: {formatGrowthRate(genre.growth_rate)} · Market growth rate: {formatGrowthRate(genre.market_growth_rate)}
       </div>
       <div className="text-ink-faint">
         {formatDelta(genre.player_delta)} players · {formatCount(genre.game_count)} games
       </div>
       <div className="text-ink-faint">
-        Relative growth {formatGrowthRate(genre.relative_growth_rate)}
+        Relative growth multiplier: {formatGrowthRate(genre.relative_growth_rate)}
       </div>
     </div>
   );
