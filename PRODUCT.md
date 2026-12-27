@@ -18,6 +18,10 @@ Roblox developers doing market research: tracking genre trends, competitor playe
 
 A historical analytics dashboard for Roblox chart data. Roblox's own charts page shows a ranked "now" snapshot with none of the numbers behind it. This product makes visible what it hides: player counts, the upvote/downvote totals backing trending status, historical player counts over time, and genres. Success means a developer can answer "how is this game actually performing over time?" with real data.
 
+## Approved Dashboard Experience Specification
+
+The approved product and UI redesign direction is documented in [DASHBOARD_REDESIGN_CRITIQUE_AND_STRATEGY.md](DASHBOARD_REDESIGN_CRITIQUE_AND_STRATEGY.md). That document is the source of truth for dashboard philosophy, information architecture, visualization, interaction, exclusions, and acceptance criteria. This file remains the source of product context and data facts; `AGENTS.md` remains authoritative for architecture, database, and security constraints. The specification approves product direction only and does not authorize implementation or data-pipeline changes.
+
 ## Positioning
 
 The long-term statistical archive of the Roblox charts. Neighboring products (Roblox's charts page, top-games lists) show only current rank and title. This is the only product tracking per-game player counts, vote totals, maturity, and genres across four chart categories on a 2-hour cadence — and the only one keeping that history.
@@ -28,10 +32,10 @@ Data is produced by the existing scraper (`scraperLogic/`, separate from this ap
 
 ### Confirmed product decisions (user answers, 2026-12-21)
 
-- **First-screen jobs:** scan the four chart categories with current rankings and numbers visible immediately, **and** see what changed since the last scrape (movers, gainers, drop-offs). Both were chosen together — the first screen serves both.
-- **Time handling:** selectable range on data views (e.g. 24h / 7d / 30d / all), **7-day default**. The full archive is 7 days old today, so "all" and "7d" coincide now; ranges grow into the archive.
-- **Feel:** overwhelming clutter and marketing gloss both ruled out. Density is welcome, but scannable; no hero sections, feature pitches, or CTAs. It is research tooling.
-- **Data scope:** The existing `game_enrichment` table holds optional genre and platform details keyed by `universe_id`. It currently has no rows; chart entries remain visible and mark enrichment as pending or unavailable.
+- **First-screen jobs:** scan the four chart categories with current rankings and numbers visible immediately, **and** see what changed since each category's previous observed snapshot (movers, gainers, drop-offs). Both jobs belong on the first screen.
+- **Time handling:** data views expose 3 hours, daily, 3 days, weekly, and monthly ranges. The previously confirmed 7-day default remains; label actual endpoints and comparison basis.
+- **Feel:** professional, information-dense research tooling—not minimalist or marketing-oriented. Keep useful details and tables, but make them scannable with clear hierarchy; no hero sections, feature pitches, or CTAs.
+- **Data scope:** genre and platform details from `game_enrichment` are optional and may be partial. Chart entries remain visible when enrichment is pending or unavailable.
 
 ### Verified Supabase infrastructure (connection tested 2026-12-21)
 
@@ -52,10 +56,9 @@ Project `cknnqoeewcoukcbtscdt` (https://cknnqoeewcoukcbtscdt.supabase.co). The d
 - Filtering, ordering, and aggregation the database can do over those fields right now (rankings, deltas between consecutive snapshots, genre distribution, per-game history) — PostgreSQL's job per the architecture.
 - Public, anonymous, read-only access; publishable key in app env; `scrape_runs` verified inaccessible to anon.
 
-**Planned capabilities (not yet built or not yet ingestable — do not present as queryable):**
+**Data availability boundaries (do not present unsupported or partial data as complete):**
 
-- The dashboard application itself (no app code exists yet).
-- Enrichment coverage: `roblox-enrichment` is deployed and all 437 valid game IDs in `game_stats` now have a matching `game_enrichment` row. Five platform lookups returned 404 and two rows have no enrichment fields, so the UI distinguishes unavailable data from populated enrichment without hiding chart statistics.
+- Enrichment coverage: `roblox-enrichment` is deployed and a prior check found matching rows for 437 valid game IDs in `game_stats`. Five platform lookups returned 404 and two rows had no enrichment fields in that check. Treat enrichment as optional and potentially partial; distinguish unavailable data from populated enrichment without hiding chart statistics.
 - Anything requiring data the pipeline does not produce (e.g. revenue/robux figures, playtime duration, session data, player retention) — out of scope unless the scraper grows it.
 
 **Standing constraints:**
@@ -69,17 +72,17 @@ Project `cknnqoeewcoukcbtscdt` (https://cknnqoeewcoukcbtscdt.supabase.co). The d
 
 Confirmed primary workflows (from user answers; detail deferred to UX planning):
 
-1. **Scan the charts.** Land, pick a chart category, read current rankings with the real numbers (player count, votes) immediately visible — the "now" view with substance Roblox's page lacks.
-2. **See what changed.** Compare against the previous snapshot(s): movers, gainers, drop-offs since the last scrape.
-3. **Track over time.** Select a range (default 7 days; 24h/30d/all available) to see how rankings, player counts, and votes moved across the window.
-4. **Research a game / genre.** Drill from a row into a game's history across categories; filter or aggregate by genre to study which genres are rising. (Genre drill-down uses genre_l1 today; genre_l2 waits on ingestion.)
+1. **Scan the charts.** Land, pick a chart category, read the latest observed player-count ordering with real numbers (player count, votes) immediately visible — the view with substance Roblox's page lacks.
+2. **See what changed.** Compare against each category's previous observed snapshot: movers, gainers, and games no longer present in that category.
+3. **Track over time.** Select among the five required ranges (default 7 days) to see how rankings, player counts, and votes moved across the observed window.
+4. **Research a game / genre.** Drill from a row into a game's history across categories; filter or aggregate by genre to study which genres are rising. `genre_l1` is available in chart data; `genre_l2` depends on optional enrichment coverage.
 
 ## Analytical Questions
 
 The dashboard should let a developer answer, with real data only:
 
-1. Which games are on which charts right now, and what are the actual numbers behind their position (players, upvotes, downvotes, maturity, genre)?
-2. What moved since the last scrape — who entered, exited, gained, or fell, and by how much?
+1. Which games are present in each chart's latest observed snapshot, and what are the actual numbers behind their player-count ordering (players, upvotes, downvotes, maturity, genre)?
+2. What changed since each category's previous observed snapshot — who entered or exited that category, and how did continuing games move?
 3. How has a specific game performed over the selected window — player-count trajectory, vote growth, chart presence across categories?
 4. Which genres are rising or fading across the charts over time?
 5. How does the top of a chart differ from its tail (player-count spread, vote ratios)?
@@ -87,14 +90,13 @@ The dashboard should let a developer answer, with real data only:
 
 Questions the data cannot answer today (recorded so they are not silently promised): anything per-platform, subgenre-level, revenue-based, or older than 2026-12-13.
 
-## Open Decisions
+## Remaining Product Decisions
 
-- Exact range options and defaults beyond "7-day default selected" (e.g. whether 24h appears given 2h cadence) — UX planning.
-- How movers/deltas are computed and displayed (vs previous snapshot vs range start) — UX planning.
-- Per-game detail surface (dedicated page vs expandable view) — UX/information architecture.
-- Genre analytics depth on day one (filter-level vs dedicated view) — UX planning.
-- Whether game_name or universe_id is the canonical identity in URLs and search — UX planning; note names change and collide, universe_id does not.
-- Data freshness indicator expectations (what "last updated" should show and how stale data is communicated) — UX planning.
+- Exact rolling-window endpoint and missing-snapshot behavior for each range; always disclose actual observed timestamps as required by the approved specification.
+- Any minimum-baseline or minimum-paired-sample filters; review their effect on real data and always show sample counts.
+- The stale-data warning threshold and wording; per-category freshness timestamps are required.
+
+The approved specification settles the existing route structure: keep the dedicated game detail page and the Genres research route. Use `universe_id` as stable game identity in links; `game_name` is the display label.
 
 ## Brand Commitments
 
