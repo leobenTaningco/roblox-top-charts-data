@@ -101,3 +101,12 @@ The dashboard is publicly readable.
 - Never expose the service-role key or other privileged credentials in client-side code.
 - Never commit secrets or populated environment files.
 - Use environment variables for configuration.
+
+## Data chart timespans
+
+When creating a new chart/graph, each graph should contain a toggle for the span of the historical data to be seen, specifically the following:
+- 3 hours
+- daily 
+- 3 days
+- weekly
+- monthly
