@@ -476,7 +476,7 @@ function GenreTrendHeatmap({
         >
           <caption className="sr-only">
             Concurrent player counts by genre and observed scrape timestamp in UTC. Empty cells
-            indicate no observation. Each cell's tooltip includes per-game breakdown.
+            indicate no observation. Each cell&apos;s tooltip includes per-game breakdown..
           </caption>
           <thead>
             <tr>
