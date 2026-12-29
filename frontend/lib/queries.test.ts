@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getGameGrowth, getGenreStats } from "./queries";
+import { getGameGrowth, getGenreStats, getGenreTrend } from "./queries";
 
 const mockState = vi.hoisted(() => ({
   rows: [] as Array<Record<string, unknown>>,
+  responseLimit: null as number | null,
+  count: null as number | null,
 }));
 
 /**
@@ -18,25 +20,30 @@ const mockState = vi.hoisted(() => ({
 // Mock supabase client — minimal routing.
 vi.mock("./supabase", () => ({
   supabase: {
-    from: () => ({
-      select: () => ({
-        gte: () => ({
-          lt: () => ({
-            order: () => ({
-              limit: () => ({
-                range: (from: number, to: number) => ({
-                  data: mockState.rows, error: null,
-                }),
-              }),
-              // Also support .range() directly on the query builder
-              range: (from: number, to: number) => ({
-                data: mockState.rows, error: null,
-              }),
+    from: () => {
+      const pageQuery = {
+        order: () => pageQuery,
+        range: (from: number, to: number) => ({
+          data: mockState.rows.slice(
+            from,
+            mockState.responseLimit === null
+              ? to + 1
+              : Math.min(to + 1, from + mockState.responseLimit),
+          ),
+          error: null,
+          count: mockState.count,
+        }),
+      };
+      return {
+        select: () => ({
+          gte: () => ({
+            lt: () => ({
+              order: () => pageQuery,
             }),
           }),
         }),
-      }),
-    }),
+      };
+    },
   },
 }));
 
@@ -44,6 +51,8 @@ describe("getGenreStats — hypothetical data", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockState.rows.length = 0;
+    mockState.responseLimit = null;
+    mockState.count = null;
   });
 
   it("returns fewer genres than limit when data is insufficient for the window", async () => {
@@ -167,6 +176,53 @@ describe("getGenreStats — hypothetical data", () => {
       growth_rate: 16.7,
       game_count: 4,
     });
+    expect(result.gamesByGenre.find((group) => group.genre_l1 === "Action")).toEqual(
+      expect.objectContaining({
+        games: expect.arrayContaining([
+          expect.objectContaining({ universe_id: 1, player_delta: 5 }),
+          expect.objectContaining({ universe_id: 2, player_delta: -10 }),
+        ]),
+      }),
+    );
+  });
+
+  it("returns up to five matched games per baseline genre ranked by existing growth rate", async () => {
+    const snapshots = [
+      [1, 100, 200],
+      [2, 100, 150],
+      [3, 100, 50],
+      [4, 100, 100],
+      [5, 100, 400],
+      [6, 100, 25],
+    ] as const;
+    for (const [universe_id, baseline, current] of snapshots) {
+      mockState.rows.push(
+        {
+          universe_id,
+          chart_category: "top-playing-now",
+          game_name: `Game ${universe_id}`,
+          genre_l1: "Action",
+          current_player_count: baseline,
+          scraped_at: "2026-01-01T00:00:00Z",
+        },
+        {
+          universe_id,
+          chart_category: "top-playing-now",
+          game_name: `Game ${universe_id}`,
+          genre_l1: universe_id === 6 ? "Adventure" : "Action",
+          current_player_count: current,
+          scraped_at: "2026-01-02T00:00:00Z",
+        },
+      );
+    }
+
+    const result = await getGameGrowth("2026-01-01T00:00:00Z", "2026-01-03T00:00:00Z");
+
+    expect(result.gamesByGenre).toHaveLength(1);
+    expect(result.gamesByGenre[0].genre_l1).toBe("Action");
+    expect(result.gamesByGenre[0].games.map((game) => game.universe_id)).toEqual([
+      5, 1, 2, 6, 3,
+    ]);
   });
 
   it("returns empty growth datasets when no snapshots exist", async () => {
@@ -175,6 +231,7 @@ describe("getGenreStats — hypothetical data", () => {
       growers: [],
       losers: [],
       byGenre: [],
+      gamesByGenre: [],
       market: {
         baseline_players: 0,
         current_players: 0,
@@ -182,6 +239,52 @@ describe("getGenreStats — hypothetical data", () => {
         growth_rate: null,
         game_count: 0,
       },
+    });
+  });
+
+  describe("getGenreTrend", () => {
+    beforeEach(() => {
+      mockState.rows.length = 0;
+      mockState.responseLimit = null;
+      mockState.count = null;
+    });
+
+    it("keeps paging through capped responses and deduplicates equivalent timestamps", async () => {
+      mockState.responseLimit = 2;
+      mockState.count = 5;
+      mockState.rows.push(
+        { universe_id: 1, genre_l1: "Action", current_player_count: 100, scraped_at: "2026-03-01T00:00:00Z" },
+        { universe_id: 2, genre_l1: "Action", current_player_count: 50, scraped_at: "2026-03-01T00:00:00Z" },
+        { universe_id: 1, genre_l1: "Action", current_player_count: 100, scraped_at: "2026-03-01T01:00:00+01:00" },
+        { universe_id: 3, genre_l1: "Action", current_player_count: 40, scraped_at: "2026-03-01T01:00:00Z" },
+        { universe_id: 4, genre_l1: "Action", current_player_count: 25, scraped_at: "2026-03-01T00:30:00Z" },
+      );
+
+      const result = await getGenreTrend(
+        "2026-03-01T00:00:00Z",
+        "2026-03-02T00:00:00Z",
+      );
+
+      expect(result).toEqual([
+        {
+          scraped_at: "2026-03-01T00:00:00.000Z",
+          genre_l1: "Action",
+          total_players: 150,
+          game_count: 2,
+        },
+        {
+          scraped_at: "2026-03-01T00:30:00.000Z",
+          genre_l1: "Action",
+          total_players: 25,
+          game_count: 1,
+        },
+        {
+          scraped_at: "2026-03-01T01:00:00.000Z",
+          genre_l1: "Action",
+          total_players: 40,
+          game_count: 1,
+        },
+      ]);
     });
   });
 });

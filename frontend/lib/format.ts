@@ -59,14 +59,14 @@ export function formatGenreAxisDate(timestamp: number, range: string): string {
   const date = new Date(timestamp);
   const month = date.toLocaleString("en-US", { month: "short", timeZone: "UTC" });
   const day = date.getUTCDate();
-  if (range === "3d") {
-    return `${month} ${day} ${String(date.getUTCHours()).padStart(2, "0")}:00`;
-  }
+  const clock = `${String(date.getUTCHours()).padStart(2, "0")}:${String(date.getUTCMinutes()).padStart(2, "0")}`;
+  if (range === "3h" || range === "1d") return `${month} ${String(day).padStart(2, "0")} ${clock}`;
+  if (range === "3d") return `${month} ${day} ${clock}`;
   if (range === "1w") {
     const weekday = date.toLocaleString("en-US", { weekday: "short", timeZone: "UTC" });
-    return `${weekday}, ${month} ${day}`;
+    return `${weekday}, ${month} ${day} ${clock}`;
   }
-  return `${month} ${String(day).padStart(2, "0")}`;
+  return `${month} ${String(day).padStart(2, "0")} ${clock}`;
 }
 
 /** ISO timestamp → "15:00" (UTC clock time, for dense stamp lines). */

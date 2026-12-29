@@ -150,6 +150,8 @@ export function GenreConcentrationChart() {
                 type="number"
                 scale="time"
                 domain={["dataMin", "dataMax"]}
+                ticks={chartData.map((point) => point.t)}
+                interval="preserveStartEnd"
                 tickFormatter={(value: number) => formatConcentrationAxisDate(value, range)}
                 tickCount={range === "3h" ? 6 : range === "1d" || range === "3d" || range === "1w" ? 7 : 5}
                 minTickGap={24}
@@ -167,7 +169,7 @@ export function GenreConcentrationChart() {
               />
               <RechartsTooltip content={<ConcentrationTooltip />} />
               <Line
-                type="monotone"
+                type="linear"
                 dataKey="hhi"
                 name="HHI"
                 stroke={GENRE_HUES[0]}

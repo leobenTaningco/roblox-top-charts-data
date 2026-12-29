@@ -212,6 +212,23 @@ describe("audit regression: DEFAULT_HISTORY_RANGE and resolveHistoryRange", () =
     ]);
   });
 
+  it("uses the exact requested rolling window for every supported range", () => {
+    const now = new Date("2026-12-29T12:34:56.789Z");
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    try {
+      for (const { key, hours } of HISTORY_RANGES) {
+        const range = resolveHistoryRange(key);
+        expect(range.toUtc).toBe(now.toISOString());
+        expect(Date.parse(range.toUtc) - Date.parse(range.fromUtc)).toBe(
+          hours * 3_600_000,
+        );
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("falls back to the default range's span for unknown keys", () => {
     const range = resolveHistoryRange("nonsense");
     const fallback = HISTORY_RANGES.find((r) => r.key === DEFAULT_HISTORY_RANGE)!.hours;
