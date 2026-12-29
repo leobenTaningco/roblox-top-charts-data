@@ -3,7 +3,7 @@
 > Single-file engineering documentation covering the product, architecture, data
 > pipeline, database, security model, frontend, and operations of **Roblox
 > Analytics** (`roblox-top-charts-data`).
-
+>
 > **Verification status**: every code reference below points at a real file and
 > line. Where something could not be verified from this repository alone, it is
 > marked **[not in repo]** with an explanation. Nothing in this document is
@@ -97,7 +97,45 @@ flowchart LR
     subgraph App["Dashboard (Next.js, runs in browser)"]
         FE["React pages +<br/>lib/queries.ts"]
     end
+
+    CH -- "session id" --> GH
+    CH -- "session id" --> EF1
+    EXP -- "chart JSON" --> GH
+    EXP -- "chart JSON" --> EF1
+    GH -- "writes JSON files" --> REPO["backend/data/ (git)"]
+    EF1 -- "raw response" --> SR
+    EF1 -- "triggers" --> EF2
+    GAMES --> EF2
+    CLOUD --> EF2
+    EF2 -- "upsert" --> GE
+
+    FE -- "publishable key<br/>SELECT only" --> GS
+    FE -- "publishable key<br/>SELECT only" --> GE
 ```
+
+**The core architectural decision**: the browser talks to Supabase (PostgREST)
+directly using the publishable key. PostgreSQL does filtering; TypeScript does
+presentation shaping. There is deliberately **no Express/server API layer**
+(`AGENTS.md` §3 forbids introducing one without approval). What a classic
+backend would do splits in two:
+
+- **Filtering/serving** → PostgreSQL via Supabase's auto-generated REST API, guarded by Row Level Security.
+- **Trusted writes** (scrape ingestion, enrichment) → Supabase Edge Functions holding the service-role key, never exposed to the browser.
+
+### The two scraper deployments
+
+The same scraping logic exists twice, serving different purposes:
+
+| | `backend/scripts/scraper.js` (Node.js) | `backend/supabase/functions/roblox-scraper/` (Deno) |
+|---|---|---|
+| Runs on | GitHub Actions, cron `48 */2 * * *` (`backend/.github/workflows/scraper.yml`) | Supabase Edge runtime (manually invoked; no schedule found in repo) **[schedule not in repo]** |
+| Output | JSON files committed to `backend/data/<category>/` | Rows inserted into `scrape_runs` (raw JSONB) |
+| Also | — | Triggers `roblox-enrichment` after a successful scrape |
+| Data source of the dashboard | indirectly — the archive that seeded the project | the tables the dashboard actually reads |
+
+The committed JSON files in `backend/data/` are the **raw historical record**
+of the scraper's first runs (8 files under `top-trending/`, starting
+2026-12-13). The database is the live record the dashboard reads.
 
 ---
 
