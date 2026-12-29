@@ -71,7 +71,8 @@ export function GenreInsights({ range }: { range: GenreRangeKey }) {
 
   useEffect(() => {
     let cancelled = false;
-    getGenreRankingComparison()
+    const { fromUtc, toUtc } = resolveHistoryRange(range);
+    getGenreRankingComparison(range)
       .then((result) => {
         if (!cancelled) setRankings(result);
       })
@@ -84,7 +85,7 @@ export function GenreInsights({ range }: { range: GenreRangeKey }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [range]);
 
   const { series, chartData } = useMemo(() => {
     if (!trend?.length) {
@@ -156,7 +157,9 @@ export function GenreInsights({ range }: { range: GenreRangeKey }) {
         </h2>
         <p className="mb-2 text-xs text-ink-faint">
           Concurrent players for genre and subgenre pairs. Each game is counted once per scrape
-          pass; only games with both genre levels are included.
+          pass; only games with both genre levels are included. Games enriched with genre_l2 data
+          only began being tracked from December 22, 2026 onward, which may bias combination rankings
+          toward newer genre assignments in the displayed range.
         </p>
         {trendError ? (
           <p className="p-6 text-data text-loss">

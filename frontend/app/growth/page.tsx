@@ -102,11 +102,9 @@ export default function GrowthPage() {
                   const next = HISTORY_RANGES[(index + step + HISTORY_RANGES.length) % HISTORY_RANGES.length];
                   setRange(next.key);
                 }}
-                className={`border-hairline px-2.5 py-1 text-data ${
-                  range === r.key
-                    ? "border-rule-strong bg-paper-deep font-semibold text-ink"
-                    : "border-transparent text-ink-faint hover:text-ink"
-                }`}
+                className={range === r.key
+                  ? "border-hairline border-rule-strong bg-paper-deep px-2.5 py-1 font-semibold text-data text-ink"
+                  : "border-hairline border-transparent px-2.5 py-1 text-data text-ink-faint hover:text-ink"}
               >
                 {rangeLabels[r.key]}
               </button>
@@ -129,11 +127,9 @@ export default function GrowthPage() {
                   event.preventDefault();
                   setLayout(layout === "genre-first" ? "game-first" : "genre-first");
                 }}
-                className={`border-hairline px-2.5 py-1 text-data ${
-                  layout === value
-                    ? "border-rule-strong bg-paper-deep font-semibold text-ink"
-                    : "border-transparent text-ink-faint hover:text-ink"
-                }`}
+                className={layout === value
+                  ? "border-hairline border-rule-strong bg-paper-deep px-2.5 py-1 font-semibold text-data text-ink"
+                  : "border-hairline border-transparent px-2.5 py-1 text-data text-ink-faint hover:text-ink"}
               >
                 {label}
               </button>

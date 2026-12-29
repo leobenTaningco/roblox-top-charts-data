@@ -66,6 +66,10 @@ export function formatGenreAxisDate(timestamp: number, range: string): string {
     const weekday = date.toLocaleString("en-US", { weekday: "short", timeZone: "UTC" });
     return `${weekday}, ${month} ${day} ${clock}`;
   }
+  if (range === "1mo") {
+    const year = date.getUTCFullYear();
+    return `${month} ${year}`;
+  }
   return `${month} ${String(day).padStart(2, "0")} ${clock}`;
 }
 

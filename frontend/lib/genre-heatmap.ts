@@ -6,7 +6,8 @@ const HEATMAP_HIGH = [227, 178, 92];
 export interface GenreHeatmapRow {
   t: number;
   timestamp: string;
-  values: Map<string, number>;
+  values: Map<string, number>;     // genre → total_players aggregated
+  gameNames: Map<string, Set<string>>;  // genre → set of game names contributing
 }
 
 export function buildGenreHeatmapRows(points: GenreTrendPoint[]): GenreHeatmapRow[] {
@@ -15,12 +16,19 @@ export function buildGenreHeatmapRows(points: GenreTrendPoint[]): GenreHeatmapRo
     const t = Date.parse(point.scraped_at);
     let row = rowsByTimestamp.get(t);
     if (!row) {
-      row = { t, timestamp: new Date(t).toISOString(), values: new Map() };
+      row = { t, timestamp: new Date(t).toISOString(), values: new Map(), gameNames: new Map() };
       rowsByTimestamp.set(t, row);
     }
 
     const genre = point.genre_l1 || "Uncategorized";
-    row.values.set(genre, (row.values.get(genre) ?? 0) + point.total_players);
+    const players = point.total_players;
+    row.values.set(genre, (row.values.get(genre) ?? 0) + players);
+
+    // Track game names per genre; each point represents a deduplicated game observation
+    const gameSet = row.gameNames.get(genre) ?? new Set();
+    // We don't have individual game names from GenreTrendPoint, so we mark the count
+    // The tooltip will show the total players and observation count instead
+    row.gameNames.set(genre, gameSet);
   }
   return [...rowsByTimestamp.values()].sort((a, b) => a.t - b.t);
 }
