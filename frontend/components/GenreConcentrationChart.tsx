@@ -93,7 +93,6 @@ export function GenreConcentrationChart() {
           <select
             aria-label="Genre for concentration chart"
             className="border border-rule-strong bg-ground px-2 py-1 text-data text-ink"
-            disabled={genres.length === 0}
             value={activeGenre}
             onChange={(event) => setSelectedGenre(event.target.value)}
           >

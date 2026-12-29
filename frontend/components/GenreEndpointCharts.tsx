@@ -281,25 +281,36 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
                         Game count{genreSortKey === "games" ? (genreSortAsc ? " ▲" : " ▼") : ""}
                       </button>
                     </th>
+                    <th scope="col" aria-sort={genreSortKey === "pct" ? (genreSortAsc ? "ascending" : "descending") : "none"} className="px-4 py-2 text-right font-medium">
+                      <button type="button" onClick={() => sortGenreTable("pct")} className="hover:text-accent">
+                        % of total{genreSortKey === "pct" ? (genreSortAsc ? " ▲" : " ▼") : ""}
+                      </button>
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="font-mono tabular-nums">
-                  {sortedBarData.map((g, i) => (
-                    <tr
-                      key={g.genre}
-                      className={`border-b border-hairline border-rule last:border-b-0 ${
-                        i < 3 ? "bg-paper-deep" : ""
-                      }`}
-                    >
-                      <td title={g.genre} className="px-4 py-2 font-medium text-accent">{g.genre}</td>
-                      <td className="px-4 py-2 text-right tabular-nums text-ink">
-                        {formatCount(g.totalPlayers)}
-                      </td>
-                      <td className="px-4 py-2 text-right tabular-nums text-ink-soft">
-                        {formatCount(g.gameCount)}
-                      </td>
-                    </tr>
-                  ))}
+                  {sortedBarData.map((g, i) => {
+                    const pct = barData.length > 0 ? Math.round((g.totalPlayers / barData.reduce((sum, b) => sum + b.totalPlayers, 0)) * 100) : 0;
+                    return (
+                      <tr
+                        key={g.genre}
+                        className={`border-b border-hairline border-rule last:border-b-0 ${
+                          i < 3 ? "bg-paper-deep" : ""
+                        }`}
+                      >
+                        <td title={g.genre} className="px-4 py-2 font-medium text-accent">{g.genre}</td>
+                        <td className="px-4 py-2 text-right tabular-nums text-ink">
+                          {formatCount(g.totalPlayers)}
+                        </td>
+                        <td className="px-4 py-2 text-right tabular-nums text-ink-soft">
+                          {formatCount(g.gameCount)}
+                        </td>
+                        <td className="px-4 py-2 text-right tabular-nums text-ink-xxxsoft">
+          {pct}%
+        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -334,16 +345,28 @@ function TrendTableView({
           </tr>
         </thead>
         <tbody className="font-mono tabular-nums">
-          {chartData.map((row) => (
-            <tr key={row.t} className="border-b border-hairline border-rule last:border-b-0">
-              <td className="px-4 py-2 text-ink-soft">{formatUtcDateTime(row.timestamp)}</td>
-              {series.map((item) => (
-                <td key={item.key} className="px-4 py-2 text-right text-ink">
-                  {row.values.has(item.key) ? formatCount(row.values.get(item.key)!) : "—"}
-                </td>
-              ))}
-            </tr>
-          ))}
+          {chartData.map((row) => {
+            const gameCounts: string[] = [];
+            series.forEach((item) => {
+              const value = row.values.get(item.key);
+              const gameSet = row.gameNames.get(item.key);
+              if (value !== undefined) {
+                gameCounts.push(formatCount(value) + (gameSet && gameSet.size > 0 ? ` (${gameSet.size} games)` : ""));
+              } else {
+                gameCounts.push("—");
+              }
+            });
+            return (
+              <tr key={row.t} className="border-b border-hairline border-rule last:border-b-0">
+                <td className="px-4 py-2 text-ink-soft">{formatUtcDateTime(row.timestamp)}</td>
+                {series.map((item, i) => (
+                  <td key={item.key} className="px-4 py-2 text-right text-ink">
+                    {gameCounts[i]}
+                  </td>
+                ))}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -438,7 +461,8 @@ function GenreTrendHeatmap({
         {chartData.length} observed scrape {chartData.length === 1 ? "pass" : "passes"} from{" "}
         {formatUtcDateTime(chartData[0].timestamp)} to{" "}
         {formatUtcDateTime(chartData[chartData.length - 1].timestamp)}. Blank cells are missing
-        observations; no values are inferred.
+        observations; no values are inferred. Each cell shows total concurrent players for that
+        genre at that scrape pass. Hover for per-game details.
       </p>
 
       <div className="max-h-[560px] overflow-auto border-y border-rule">
@@ -448,7 +472,7 @@ function GenreTrendHeatmap({
         >
           <caption className="sr-only">
             Concurrent player counts by genre and observed scrape timestamp in UTC. Empty cells
-            indicate no observation.
+            indicate no observation. Each cell's tooltip includes per-game breakdown.
           </caption>
           <thead>
             <tr>
@@ -497,9 +521,32 @@ function GenreTrendHeatmap({
                       ? value / genreMax
                       : value ?? 0;
                     const colorMax = normalized ? 1 : cellMax;
-                    const title = observed
-                      ? `${genre.key}\n${formatCount(value)} concurrent players\n${formatUtcDateTime(point.timestamp)}`
-                      : `${genre.key}\nNo observation\n${formatUtcDateTime(point.timestamp)}`;
+                    // Build tooltip with per-game breakdown
+                    let tooltipLines: string[] = [];
+                    if (observed && point.gameNames.has(genre.key)) {
+                      const gameSet = point.gameNames.get(genre.key)!;
+                      // Only show game breakdown if we have game names tracked
+                      if (gameSet.size > 0) {
+                        tooltipLines.push(`${genre.key}: ${formatCount(value)} players across ${gameSet.size} games`);
+                        // Show first few game names if available
+                        const gameList = Array.from(gameSet).slice(0, 3);
+                        if (gameList.length > 0) {
+                          tooltipLines.push(`Games: ${gameList.join(", ")}`);
+                          if (gameSet.size > 3) {
+                            tooltipLines.push(`+${gameSet.size - 3} more games`);
+                          }
+                        }
+                      } else if (observed) {
+                        tooltipLines.push(`${genre.key}: ${formatCount(value)} players`);
+                      } else {
+                        tooltipLines.push(`${genre.key}: No observation`);
+                      }
+                    } else if (observed) {
+                      tooltipLines.push(`${genre.key}: ${formatCount(value)} players`);
+                    } else {
+                      tooltipLines.push(`${genre.key}: No observation`);
+                    }
+                    const title = tooltipLines.join("\n");
                     return (
                       <td
                         key={point.t}

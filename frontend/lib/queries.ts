@@ -919,35 +919,50 @@ export async function getGenreCombinationTrend(
   );
 }
 
-/** Current genre rankings and their closest archived comparison from a week earlier. */
-export async function getGenreRankingComparison(): Promise<GenreRankingComparison | null> {
+/** Current genre rankings and their closest archived comparison from the same range window. */
+export async function getGenreRankingComparison(
+  range?: HistoryRangeKey | string,
+): Promise<GenreRankingComparison | null> {
+  const rng = range ?? DEFAULT_HISTORY_RANGE;
   const latest = await getLatestSnapshots();
   const categories = Object.entries(latest);
   if (categories.length === 0) {
     return null;
   }
 
-  const currentAt = categories.reduce(
-    (max, [, info]) => (info.scraped_at > max ? info.scraped_at : max),
-    "",
-  );
-  const cutoff = new Date(Date.parse(currentAt) - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const { fromUtc, toUtc } = resolveHistoryRange(rng);
+  const currentAt = new Date(toUtc).toISOString();
+  // Compute the comparison window start: same duration back from currentAt
+  const comparisonWindowMs = toUtc === fromUtc ? 0 : 7 * 24 * 60 * 60 * 1000; // 7 days
+  const comparisonCutoff = new Date(Date.parse(currentAt) - comparisonWindowMs).toISOString();
   const snapshots = await Promise.all(
     categories.map(async ([category, info]) => {
-      const currentRows = await fetchSnapshotRows(category, info.scraped_at);
-      const { data, error } = await supabase
+      const currentRows = await supabase
         .from("game_stats")
-        .select("scraped_at")
+        .select("universe_id, chart_category, genre_l1, current_player_count, scraped_at", {
+          count: page === 0 ? "exact" : undefined,
+        })
+        .gte("scraped_at", fromUtc)
+        .lt("scraped_at", toUtc)
+        .order("scraped_at", { ascending: true })
+        .order("universe_id", { ascending: true })
+        .order("chart_category", { ascending: true })
+        .range(0, 5000 - 1);
+      if (error) throw error;
+      // Find the latest scrape at or within the window for this category
+      const latestRow = (currentRows?.data ?? []) as GameStatRow[];
+      const currentAtForCategory = latestRow.length > 0 ? latestRow[latestRow.length - 1].scraped_at : info.scraped_at;
+      // Fetch the previous observation: latest snapshot at least 7 days before currentAtForCategory
+      const { data: prevData, error: prevError } = await supabase
+        .from("game_stats")
+        .select("universe_id, chart_category, genre_l1, current_player_count, scraped_at")
         .eq("chart_category", category)
-        .lte("scraped_at", cutoff)
+        .lt("scraped_at", currentAtForCategory)
         .order("scraped_at", { ascending: false })
         .limit(1);
-      if (error) throw error;
-      const previousAt = (data?.[0] as { scraped_at: string } | undefined)?.scraped_at ?? null;
-      const previousRows = previousAt
-        ? await fetchSnapshotRows(category, previousAt)
-        : [];
-      return { category, currentRows, previousRows, previousAt };
+      if (prevError) throw prevError;
+      const previousRows = prevData?.[0] ? await fetchSnapshotRows(category, prevData[0].scraped_at) : [];
+      return { category, currentRows: (currentRows?.data ?? []) as GameStatRow[], previousRows, previousAt: prevData?.[0]?.scraped_at ?? null };
     }),
   );
 
