@@ -935,6 +935,7 @@ export async function getGenreRankingComparison(
   // Compute the comparison window start: same duration back from currentAt
   const comparisonWindowMs = toUtc === fromUtc ? 0 : 7 * 24 * 60 * 60 * 1000; // 7 days
   const comparisonCutoff = new Date(Date.parse(currentAt) - comparisonWindowMs).toISOString();
+  let page = 0;
   const snapshots = await Promise.all(
     categories.map(async ([category, info]) => {
       const currentRows = await supabase
@@ -948,7 +949,7 @@ export async function getGenreRankingComparison(
         .order("universe_id", { ascending: true })
         .order("chart_category", { ascending: true })
         .range(0, 5000 - 1);
-      if (error) throw error;
+      if (currentRows.error) throw currentRows.error;
       // Find the latest scrape at or within the window for this category
       const latestRow = (currentRows?.data ?? []) as GameStatRow[];
       const currentAtForCategory = latestRow.length > 0 ? latestRow[latestRow.length - 1].scraped_at : info.scraped_at;

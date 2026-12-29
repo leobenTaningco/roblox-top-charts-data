@@ -47,7 +47,7 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showTrendTable, setShowTrendTable] = useState(false);
-  type GenreSortKey = "genre" | "players" | "games";
+  type GenreSortKey = "genre" | "players" | "games" | "pct";
   const [genreSortKey, setGenreSortKey] = useState<GenreSortKey>("players");
   const [genreSortAsc, setGenreSortAsc] = useState(false);
 
@@ -110,6 +110,10 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
       if (genreSortKey === "genre") result = a.genre.localeCompare(b.genre);
       if (genreSortKey === "players") result = a.totalPlayers - b.totalPlayers;
       if (genreSortKey === "games") result = a.gameCount - b.gameCount;
+      if (genreSortKey === "pct") {
+        const totalPlayers = barData.reduce((sum, b) => sum + b.totalPlayers, 0);
+        result = a.totalPlayers - b.totalPlayers;
+      }
       return genreSortAsc ? result : -result;
     });
   }, [barData, genreSortKey, genreSortAsc]);
