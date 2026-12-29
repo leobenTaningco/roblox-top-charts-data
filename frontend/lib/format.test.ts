@@ -4,16 +4,30 @@ import { formatCount, formatGenreAxisDate, formatUtcDateTime, truncateLabel } fr
 describe("formatGenreAxisDate", () => {
   const timestamp = Date.parse("2026-03-01T04:05:00Z");
 
+  it("shows date and time for the three-hour window", () => {
+    expect(formatGenreAxisDate(timestamp, "3h")).toBe("Mar 01 04:05");
+  });
+
+  it("shows date and time for the daily window", () => {
+    expect(formatGenreAxisDate(timestamp, "1d")).toBe("Mar 01 04:05");
+  });
+
   it("shows date and hour for the three-day window", () => {
-    expect(formatGenreAxisDate(timestamp, "3d")).toBe("Mar 1 04:00");
+    expect(formatGenreAxisDate(timestamp, "3d")).toBe("Mar 1 04:05");
   });
 
   it("shows weekday and date for the weekly window", () => {
-    expect(formatGenreAxisDate(timestamp, "1w")).toBe("Sun, Mar 1");
+    expect(formatGenreAxisDate(timestamp, "1w")).toBe("Sun, Mar 1 04:05");
   });
 
-  it("shows a compact date for the monthly window", () => {
-    expect(formatGenreAxisDate(timestamp, "1mo")).toBe("Mar 01");
+  it("distinguishes multiple weekly scrape passes on the same day", () => {
+    expect(formatGenreAxisDate(Date.parse("2026-03-01T04:05:00Z"), "1w")).not.toBe(
+      formatGenreAxisDate(Date.parse("2026-03-01T07:05:00Z"), "1w"),
+    );
+  });
+
+  it("shows date and time for the monthly window", () => {
+    expect(formatGenreAxisDate(timestamp, "1mo")).toBe("Mar 01 04:05");
   });
 });
 

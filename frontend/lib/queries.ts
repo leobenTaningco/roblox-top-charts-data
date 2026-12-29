@@ -64,7 +64,7 @@ export async function searchGames(query: string, limit = 8): Promise<GameSearchR
   const pattern = `%${normalizedQuery.replace(/[\\%_]/g, "\\$&")}%`;
   const snapshots = await Promise.all(
     CHART_CATEGORIES.map(async (category) => {
-      const { data, error } = await supabase
+      const { data, error, count } = await supabase
         .from("game_stats")
         .select("scraped_at")
         .eq("chart_category", category)
@@ -702,36 +702,45 @@ export async function getGenreTrend(
   category?: ChartCategory,
 ): Promise<GenreTrendPoint[]> {
   const points: GenreTrendPoint[] = [];
+  const seenGames = new Set<string>();
   let page = 0;
+  let offset = 0;
+  let totalCount: number | null = null;
 
   while (true) {
     // Optional category scope: a chart page's timeline covers that chart's
-    // games only. Omitted = all categories (per-pass dedup still applies).
+    // games only. The tie-breakers keep pagination stable within each pass.
     let request = supabase
       .from("game_stats")
-      .select("universe_id, genre_l1, current_player_count, scraped_at")
+      .select("universe_id, chart_category, genre_l1, current_player_count, scraped_at", {
+        count: page === 0 ? "exact" : undefined,
+      })
       .gte("scraped_at", fromUtc)
       .lt("scraped_at", toUtc);
     if (category) request = request.eq("chart_category", category);
-    const { data, error } = await request
+    const { data, error, count } = await request
       .order("scraped_at", { ascending: true })
-      .range(page * pageSize, page * pageSize + pageSize - 1);
+      .order("universe_id", { ascending: true })
+      .order("chart_category", { ascending: true })
+      .range(offset, offset + pageSize - 1);
 
     if (error) throw error;
+    if (page === 0) totalCount = count ?? null;
     const rows = (data ?? []) as Pick<
       GameStatRow,
       "universe_id" | "genre_l1" | "current_player_count" | "scraped_at"
     >[];
     if (rows.length === 0) break;
-    points.push(...aggregateGenrePasses(rows));
-    if (rows.length < pageSize) break;
+    points.push(...aggregateGenrePasses(rows, seenGames));
+    offset += rows.length;
+    if (totalCount !== null && offset >= totalCount) break;
     page += 1;
   }
 
   // A pass can straddle two pages, so merge per-(pass, genre) accumulations.
   const merged = new Map<string, GenreTrendPoint>();
   for (const p of points) {
-    const key = `${p.scraped_at}|${p.genre_l1}`;
+    const key = JSON.stringify([Date.parse(p.scraped_at), p.genre_l1]);
     const prev = merged.get(key);
     if (prev) {
       prev.total_players += p.total_players;
@@ -741,7 +750,9 @@ export async function getGenreTrend(
     }
   }
   return [...merged.values()].sort(
-    (a, b) => a.scraped_at.localeCompare(b.scraped_at) || a.genre_l1.localeCompare(b.genre_l1),
+    (a, b) =>
+      Date.parse(a.scraped_at) - Date.parse(b.scraped_at) ||
+      a.genre_l1.localeCompare(b.genre_l1),
   );
 }
 
@@ -761,23 +772,29 @@ export async function getGenreConcentrationTrend(
   >;
   const allRows: TrendRow[] = [];
   let page = 0;
+  let offset = 0;
+  let totalCount: number | null = null;
 
   while (true) {
-    const { data, error } = await supabase
+    const { data, error, count } = await supabase
       .from("game_stats")
-      .select("universe_id, chart_category, genre_l1, current_player_count, scraped_at")
+      .select("universe_id, chart_category, genre_l1, current_player_count, scraped_at", {
+        count: page === 0 ? "exact" : undefined,
+      })
       .gte("scraped_at", fromUtc)
       .lt("scraped_at", toUtc)
       .order("scraped_at", { ascending: true })
       .order("chart_category", { ascending: true })
       .order("universe_id", { ascending: true })
-      .range(page * pageSize, page * pageSize + pageSize - 1);
+      .range(offset, offset + pageSize - 1);
 
     if (error) throw error;
+    if (page === 0) totalCount = count ?? null;
     const rows = (data ?? []) as TrendRow[];
     if (rows.length === 0) break;
     allRows.push(...rows);
-    if (rows.length < pageSize) break;
+    offset += rows.length;
+    if (totalCount !== null && offset >= totalCount) break;
     page += 1;
   }
 
@@ -794,12 +811,13 @@ export async function getGenreConcentrationTrend(
   >();
 
   for (const row of allRows) {
-    const gameKey = `${row.scraped_at}\u0000${row.universe_id}`;
+    const timestamp = Date.parse(row.scraped_at);
+    const gameKey = `${timestamp}\u0000${row.universe_id}`;
     if (seenGames.has(gameKey)) continue;
     seenGames.add(gameKey);
 
     const genre_l1 = row.genre_l1?.trim() || "Uncategorized";
-    const groupKey = JSON.stringify([row.scraped_at, genre_l1]);
+    const groupKey = JSON.stringify([timestamp, genre_l1]);
     const point = grouped.get(groupKey) ?? {
       scraped_at: row.scraped_at,
       genre_l1,
@@ -822,7 +840,9 @@ export async function getGenreConcentrationTrend(
       game_count,
     }))
     .sort(
-      (a, b) => a.scraped_at.localeCompare(b.scraped_at) || a.genre_l1.localeCompare(b.genre_l1),
+      (a, b) =>
+        Date.parse(a.scraped_at) - Date.parse(b.scraped_at) ||
+        a.genre_l1.localeCompare(b.genre_l1),
     );
 }
 
@@ -838,21 +858,29 @@ export async function getGenreCombinationTrend(
   >;
   const allRows: TrendRow[] = [];
   let page = 0;
+  let offset = 0;
+  let totalCount: number | null = null;
 
   while (true) {
-    const { data, error } = await supabase
+    const { data, error, count } = await supabase
       .from("game_stats")
-      .select("universe_id, genre_l1, current_player_count, scraped_at")
+      .select("universe_id, chart_category, genre_l1, current_player_count, scraped_at", {
+        count: page === 0 ? "exact" : undefined,
+      })
       .gte("scraped_at", fromUtc)
       .lt("scraped_at", toUtc)
       .order("scraped_at", { ascending: true })
-      .range(page * pageSize, page * pageSize + pageSize - 1);
+      .order("universe_id", { ascending: true })
+      .order("chart_category", { ascending: true })
+      .range(offset, offset + pageSize - 1);
 
     if (error) throw error;
+    if (page === 0) totalCount = count ?? null;
     const rows = (data ?? []) as TrendRow[];
     if (rows.length === 0) break;
     allRows.push(...rows);
-    if (rows.length < pageSize) break;
+    offset += rows.length;
+    if (totalCount !== null && offset >= totalCount) break;
     page += 1;
   }
 
@@ -860,7 +888,8 @@ export async function getGenreCombinationTrend(
   const seenGames = new Set<string>();
   const grouped = new Map<string, GenreCombinationTrendPoint>();
   for (const row of allRows) {
-    const passGameKey = `${row.scraped_at}\u0000${row.universe_id}`;
+    const timestamp = Date.parse(row.scraped_at);
+    const passGameKey = `${timestamp}\u0000${row.universe_id}`;
     if (seenGames.has(passGameKey)) continue;
     seenGames.add(passGameKey);
 
@@ -869,7 +898,7 @@ export async function getGenreCombinationTrend(
     const genre_l2 = labels?.genre_l2?.trim();
     if (!genre_l2) continue;
 
-    const key = JSON.stringify([row.scraped_at, genre_l1, genre_l2]);
+    const key = JSON.stringify([timestamp, genre_l1, genre_l2]);
     const point = grouped.get(key) ?? {
       scraped_at: row.scraped_at,
       genre_l1,
@@ -884,7 +913,7 @@ export async function getGenreCombinationTrend(
 
   return [...grouped.values()].sort(
     (a, b) =>
-      a.scraped_at.localeCompare(b.scraped_at) ||
+      Date.parse(a.scraped_at) - Date.parse(b.scraped_at) ||
       a.genre_l1.localeCompare(b.genre_l1) ||
       a.genre_l2.localeCompare(b.genre_l2),
   );
@@ -1064,29 +1093,40 @@ export function formatRangeLabel(key: string): string {
 
 function aggregateGenrePasses(
   rows: Pick<GameStatRow, "universe_id" | "genre_l1" | "current_player_count" | "scraped_at">[],
+  seenUniverse = new Set<string>(),
 ): GenreTrendPoint[] {
-  // One row per (game, category, pass). Collapse to one per game per pass
-  // first — categories list mostly different games, but a game appearing in
-  // several categories must not inflate its genre's total — then sum into
-  // genres per pass. A game carries one genre_l1 across categories (verified
-  // against the data), so whichever category we keep first is fine.
-  const seenUniverse = new Set<string>();
-  const genreByPass = new Map<string, { players: number; count: number }>();
+  // Collapse one row per game per pass, even when category duplicates fall
+  // on different pages.
+  // Categories list mostly different games, but a game appearing in several
+  // categories must not inflate its genre's total. A game carries one genre_l1
+  // across categories (verified against the data), so the first row is fine.
+  const genreByPass = new Map<
+    string,
+    { players: number; count: number; scraped_at: string; genre_l1: string }
+  >();
   for (const r of rows) {
-    const passUniverse = `${r.scraped_at}|${r.universe_id}`;
+    const timestamp = Date.parse(r.scraped_at);
+    const passUniverse = `${timestamp}|${r.universe_id}`;
     if (seenUniverse.has(passUniverse)) continue;
     seenUniverse.add(passUniverse);
     const genre = r.genre_l1 || "Uncategorized";
-    const passGenre = `${r.scraped_at}|${genre}`;
-    const acc = genreByPass.get(passGenre) ?? { players: 0, count: 0 };
+    const passGenre = JSON.stringify([timestamp, genre]);
+    const acc = genreByPass.get(passGenre) ?? {
+      players: 0,
+      count: 0,
+      scraped_at: new Date(timestamp).toISOString(),
+      genre_l1: genre,
+    };
     acc.players += r.current_player_count;
     acc.count += 1;
     genreByPass.set(passGenre, acc);
   }
-  return [...genreByPass.entries()].map(([key, acc]) => {
-    const [scraped_at, genre_l1] = key.split("|");
-    return { scraped_at, genre_l1, total_players: acc.players, game_count: acc.count };
-  });
+  return [...genreByPass.values()].map((acc) => ({
+    scraped_at: acc.scraped_at,
+    genre_l1: acc.genre_l1,
+    total_players: acc.players,
+    game_count: acc.count,
+  }));
 }
 
 /** Growth result for one game across all chart categories. */
@@ -1116,6 +1156,11 @@ export interface GenreMarketGrowth {
   game_count: number;
 }
 
+export interface GenreGameGrowth {
+  genre_l1: string;
+  games: GameGrowth[];
+}
+
 /** Growth across games observed at two distinct times in the selected window. */
 export interface TrackedMarketGrowth {
   baseline_players: number;
@@ -1134,6 +1179,7 @@ export interface TrackedMarketGrowth {
  * pass without letting chart membership inflate the change.
  *
  * Returns top N growers and losers plus matched-cohort genre and market growth.
+ * Also returns up to five matched growers and losers per baseline genre.
  */
 export async function getGameGrowth(
   fromUtc: string,
@@ -1144,6 +1190,7 @@ export async function getGameGrowth(
   losers: GameGrowth[];
   market: TrackedMarketGrowth;
   byGenre: GenreMarketGrowth[];
+  gamesByGenre: GenreGameGrowth[];
 }> {
   // 1. Fetch every row in the window, paginated.
   const allRows: GameStatRow[] = [];
@@ -1259,9 +1306,14 @@ export async function getGameGrowth(
   }
 
   // 4. Sort: growers by growth_rate desc, losers by growth_rate asc.
+  const compareGrowthRateDesc = (a: ScoredGame, b: ScoredGame) =>
+    b.growth_rate! - a.growth_rate!;
+  const compareGrowthRateAsc = (a: ScoredGame, b: ScoredGame) =>
+    (a.growth_rate ?? 0) - (b.growth_rate ?? 0);
+
   const growers = scored
     .filter((g) => g.growth_rate !== null && g.growth_rate > 0)
-    .sort((a, b) => b.growth_rate! - a.growth_rate!)
+    .sort(compareGrowthRateDesc)
     .slice(0, limit)
     .map((g) => ({
       universe_id: g.universe_id,
@@ -1277,7 +1329,7 @@ export async function getGameGrowth(
 
   const losers = scored
     .filter((g) => g.growth_rate !== null && g.growth_rate < 0)
-    .sort((a, b) => (a.growth_rate ?? 0) - (b.growth_rate ?? 0))
+    .sort(compareGrowthRateAsc)
     .slice(0, limit)
     .map((g) => ({
       universe_id: g.universe_id,
@@ -1350,7 +1402,41 @@ export async function getGameGrowth(
 
   byGenre.sort((a, b) => b.player_delta - a.player_delta);
 
-  return { growers, losers, market, byGenre };
+  const gamesByGenreMap = new Map<string, ScoredGame[]>();
+  for (const game of matchedGames) {
+    const genre = gameMap.get(game.universe_id)!.firstGenre || "Uncategorized";
+    const genreGames = gamesByGenreMap.get(genre) ?? [];
+    genreGames.push(game);
+    gamesByGenreMap.set(genre, genreGames);
+  }
+
+  const gamesByGenre: GenreGameGrowth[] = [...gamesByGenreMap.entries()].map(
+    ([genre_l1, games]) => ({
+      genre_l1,
+      games: [
+        ...games
+          .filter((game) => game.growth_rate !== null && game.growth_rate > 0)
+          .sort(compareGrowthRateDesc),
+        ...games
+          .filter((game) => game.growth_rate !== null && game.growth_rate < 0)
+          .sort(compareGrowthRateAsc),
+      ]
+        .slice(0, 5)
+        .map((game) => ({
+          universe_id: game.universe_id,
+          game_name: game.game_name,
+          category: game.category,
+          first_players: game.first_players,
+          last_players: game.last_players,
+          player_delta: game.player_delta,
+          growth_rate: game.growth_rate,
+          first_scraped_at: game.first_scraped_at,
+          last_scraped_at: game.last_scraped_at,
+        })),
+    }),
+  );
+
+  return { growers, losers, market, byGenre, gamesByGenre };
 }
 
 // Helper maps populated after the growth read (lazy, only used for mock).

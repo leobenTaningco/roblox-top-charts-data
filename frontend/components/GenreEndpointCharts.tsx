@@ -2,35 +2,30 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
-  Line,
-  LineChart,
   CartesianGrid,
   ResponsiveContainer,
   Tooltip as RechartsTooltip,
   XAxis,
   YAxis,
-  Legend,
   LabelList,
   BarChart,
   Bar,
 } from "recharts";
 import { resolveHistoryRange, getGenreTrend, formatRangeLabel, type GenreTrendPoint } from "@/lib/queries";
-import { formatCompact, formatCount, formatGenreAxisDate, formatUtcDateTime, truncateLabel } from "@/lib/format";
-import { genreColor, tokens } from "@/lib/tokens";
+import { formatCompact, formatCount, formatGenreAxisDate, formatUtcDateTime } from "@/lib/format";
+import {
+  buildGenreHeatmapRows,
+  getHeatmapCellColor,
+  getHeatmapCellWidth,
+  getHeatmapTickIndexes,
+  type GenreHeatmapRow,
+} from "@/lib/genre-heatmap";
+import { tokens } from "@/lib/tokens";
 import { ChartCategoryTick } from "@/components/ChartCategoryTick";
 import { HISTORY_RANGES, type HistoryRangeKey } from "@/lib/types";
 
-const CHART_HEIGHT = 300;
 interface TrendSeries {
   key: string;
-  color: string;
-}
-
-interface TrendChartDataPoint {
-  t: number;
-  timestamp: string;
-  // Dynamic series keys assigned from observed genre_l1 values.
-  [key: string]: number | string | undefined;
 }
 
 interface BarDatum {
@@ -43,7 +38,7 @@ export const GENRE_RANGES = HISTORY_RANGES;
 export type GenreRangeKey = HistoryRangeKey;
 
 /**
- * Genre endpoint charts: multi-line trend and full-genre ranking.
+ * Genre endpoint charts: time-series heatmap and full-genre ranking.
  * One paginated getGenreTrend read feeds both: per-pass series for every
  * observed genre and window totals for the detailed ranking.
  */
@@ -60,6 +55,7 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setPoints([]);
     const { fromUtc, toUtc } = resolveHistoryRange(range);
     getGenreTrend(fromUtc, toUtc)
       .then((p) => {
@@ -83,7 +79,7 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
     if (points.length === 0) {
       return {
         series: [] as TrendSeries[],
-        chartData: [] as TrendChartDataPoint[],
+        chartData: [] as GenreHeatmapRow[],
         barData: [] as BarDatum[],
       };
     }
@@ -102,34 +98,12 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
     const barData = ranked;
 
     const allGenres = [...ranked.map((item) => item.genre)].sort((a, b) => a.localeCompare(b));
-    const series: TrendSeries[] = allGenres.map((genre) => ({
-      key: genre,
-      color: genreColor(genre),
-    }));
+    const series: TrendSeries[] = allGenres.map((genre) => ({ key: genre }));
 
-    // One row per scrape pass, one column per series.
-    const byTime = new Map<string, TrendChartDataPoint>();
-    const row = (scraped_at: string): TrendChartDataPoint => {
-      let r = byTime.get(scraped_at);
-      if (!r) {
-        r = { t: new Date(scraped_at).getTime(), timestamp: scraped_at };
-        byTime.set(scraped_at, r);
-      }
-      return r;
-    };
-    for (const p of points) {
-      const genre = p.genre_l1 || "Uncategorized";
-      const key = allGenres.includes(genre) ? genre : null;
-      if (key === null) continue;
-      const r = row(p.scraped_at);
-      r[key] = (r[key] as number | undefined ?? 0) + p.total_players;
-    }
-
-    const chartData = [...byTime.values()].sort((a, b) => a.t - b.t);
+    const chartData = buildGenreHeatmapRows(points);
     return { series, chartData, barData };
   }, [points]);
 
-  const seriesByKey = new Map(series.map((s) => [s.key, s]));
   const sortedBarData = useMemo(() => {
     return [...barData].sort((a, b) => {
       let result = 0;
@@ -146,40 +120,6 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
       setGenreSortKey(key);
       setGenreSortAsc(key === "genre");
     }
-  }
-
-  function TrendTooltip({
-    active,
-    payload,
-  }: {
-    active?: boolean;
-    payload?: any[];
-  }) {
-    if (!active || !payload || payload.length === 0) return null;
-    const timestamp = payload[0]?.payload?.timestamp;
-    return (
-      <div className="border-hairline border-rule-strong bg-ground px-2.5 py-1.5 font-mono text-data shadow">
-        <div className="text-ink-soft">
-          {typeof timestamp === "string" ? formatUtcDateTime(timestamp) : "Timestamp unavailable"}
-        </div>
-        {payload.map((entry) => {
-          const color = seriesByKey.get(entry.dataKey)?.color ?? tokens.colors.inkFaint;
-          return (
-            <div key={entry.dataKey} className="mt-0.5 flex items-baseline gap-1.5">
-              <span
-                aria-hidden
-                className="inline-block h-0.5 w-3 rounded"
-                style={{ backgroundColor: color }}
-              />
-              <span className="font-semibold text-ink">{entry.dataKey}</span>
-              <span className="tabular-nums text-ink-faint">
-                {formatCount(Number(entry.value))} players
-              </span>
-            </div>
-          );
-        })}
-      </div>
-    );
   }
 
   function GenreBarTooltip({
@@ -201,7 +141,6 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
       </div>
     );
   }
-
   // Loading state
   if (loading) {
     return (
@@ -236,10 +175,11 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
       <div className="border border-hairline border-rule-strong bg-paper p-4">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h3 className="text-data font-semibold text-ink">Genre popularity over time</h3>
+            <h3 className="text-data font-semibold text-ink">Genre popularity by scrape pass</h3>
             <p className="mb-2 text-xs text-ink-faint">
-              Concurrent players per observed genre at each scrape pass, {rangeLabel.toLowerCase()} window.
-              All genres remain available in the legend and detailed table.
+              Each cell shows concurrent players for one genre at an observed scrape pass in the{" "}
+              {rangeLabel.toLowerCase()} window. Blank cells mean no observation, not zero.
+              Timestamps are UTC.
             </p>
           </div>
           <button
@@ -258,60 +198,7 @@ export function GenreEndpointCharts({ range }: { range: GenreRangeKey }) {
         ) : showTrendTable ? (
           <TrendTableView chartData={chartData} series={series} />
         ) : (
-          <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
-            <LineChart data={chartData} margin={{ top: 24, right: 110, bottom: 4, left: 8 }}>
-              <CartesianGrid stroke={tokens.colors.rule} vertical={false} />
-              <XAxis
-                dataKey="t"
-                type="number"
-                scale="time"
-                domain={["dataMin", "dataMax"]}
-                tickFormatter={(value: number) => formatGenreAxisDate(value, range)}
-                tickCount={range === "3d" ? 7 : range === "1w" ? 7 : 5}
-                minTickGap={24}
-                stroke={tokens.colors.ruleStrong}
-                tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
-                tickLine={false}
-              />
-              <YAxis
-                width={64}
-                tickFormatter={(v: number) => formatCompact(v)}
-                stroke={tokens.colors.ruleStrong}
-                tick={{ fill: tokens.colors.inkFaint, fontSize: 11 }}
-                tickLine={false}
-              />
-              <RechartsTooltip content={<TrendTooltip />} />
-              <Legend
-                verticalAlign="top"
-                align="right"
-                height={36}
-                formatter={(value: string) => <span title={value}>{truncateLabel(value, 16)}</span>}
-              />
-              {series.map((s) => (
-                <Line
-                  key={s.key}
-                  type="monotone"
-                  dataKey={s.key}
-                  stroke={s.color}
-                  strokeWidth={2}
-                  dot={false}
-                  activeDot={{ r: 5, stroke: tokens.colors.paper, strokeWidth: 2 }}
-                />
-              ))}
-              {/* Direct end-labels at the last timestamp of each line. */}
-              {series.map((s) => (
-                <LabelList
-                  key={`end-label-${s.key}`}
-                  dataKey={s.key}
-                  position="right"
-                  offset={10}
-                  formatter={(v: number) => formatCompact(v)}
-                  fill={s.color}
-                  fontSize={11}
-                />
-              ))}
-            </LineChart>
-          </ResponsiveContainer>
+          <GenreTrendHeatmap range={range} chartData={chartData} series={series} />
         )}
       </div>
 
@@ -427,7 +314,7 @@ function TrendTableView({
   chartData,
   series,
 }: {
-  chartData: TrendChartDataPoint[];
+  chartData: GenreHeatmapRow[];
   series: TrendSeries[];
 }) {
   return (
@@ -452,7 +339,7 @@ function TrendTableView({
               <td className="px-4 py-2 text-ink-soft">{formatUtcDateTime(row.timestamp)}</td>
               {series.map((item) => (
                 <td key={item.key} className="px-4 py-2 text-right text-ink">
-                  {row[item.key] === undefined ? "—" : formatCount(Number(row[item.key]))}
+                  {row.values.has(item.key) ? formatCount(row.values.get(item.key)!) : "—"}
                 </td>
               ))}
             </tr>
@@ -460,5 +347,189 @@ function TrendTableView({
         </tbody>
       </table>
     </div>
+  );
+}
+
+function GenreTrendHeatmap({
+  range,
+  chartData,
+  series,
+}: {
+  range: GenreRangeKey;
+  chartData: GenreHeatmapRow[];
+  series: TrendSeries[];
+}) {
+  const [selectedGenre, setSelectedGenre] = useState("all");
+  const [normalized, setNormalized] = useState(false);
+  const activeGenre = series.some((item) => item.key === selectedGenre)
+    ? selectedGenre
+    : "all";
+  const visibleSeries =
+    activeGenre === "all" ? series : series.filter((item) => item.key === activeGenre);
+  const cellWidth = getHeatmapCellWidth(chartData.length);
+  const labelWidth = 176;
+  const tickLimit = range === "3h" || range === "1d" || range === "1mo" ? 4 : 7;
+  const tickIndexes = getHeatmapTickIndexes(chartData.length, tickLimit);
+  const maxPlayers = chartData.reduce((max, point) => {
+    for (const value of point.values.values()) max = Math.max(max, value);
+    return max;
+  }, 0);
+  const maxByGenre = new Map<string, number>();
+  for (const genre of series) {
+    maxByGenre.set(
+      genre.key,
+      chartData.reduce(
+        (max, point) => Math.max(max, point.values.get(genre.key) ?? 0),
+        0,
+      ),
+    );
+  }
+  const colorScaleMax = normalized ? 1 : maxPlayers;
+  const tableWidth = labelWidth + chartData.length * cellWidth;
+
+  return (
+    <section aria-label="Genre popularity heatmap">
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+        <label className="flex items-center gap-2 text-xs text-ink-soft">
+          Inspect genre
+          <select
+            aria-label="Genre to inspect in heatmap"
+            className="border border-rule-strong bg-ground px-2 py-1 text-data text-ink"
+            value={activeGenre}
+            onChange={(event) => setSelectedGenre(event.target.value)}
+          >
+            <option value="all">All genres</option>
+            {series.map((item) => (
+              <option key={item.key} value={item.key}>{item.key}</option>
+            ))}
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-xs text-ink-soft">
+          <input
+            type="checkbox"
+            checked={normalized}
+            onChange={(event) => setNormalized(event.target.checked)}
+          />
+          Normalize each genre to its peak
+        </label>
+      </div>
+
+      <div className="mb-3 flex flex-wrap items-center gap-3 text-xs text-ink-soft">
+        <span>{normalized ? "Relative to each genre peak" : "Concurrent players"}</span>
+        <div
+          role="img"
+          aria-label={
+            normalized
+              ? "Color scale from zero to one hundred percent of each genre's peak"
+              : `Color scale from zero to ${formatCount(maxPlayers)} concurrent players`
+          }
+          className="h-3 w-48 border border-rule-strong"
+          style={{
+            background: `linear-gradient(to right, ${getHeatmapCellColor(0, colorScaleMax)}, ${getHeatmapCellColor(colorScaleMax, colorScaleMax)})`,
+          }}
+        />
+        <span>{normalized ? "0%" : "0 players"}</span>
+        <span>
+          {normalized ? "100%" : `${formatCount(maxPlayers)} players`}
+        </span>
+      </div>
+
+      <p className="mb-2 text-xs text-ink-faint">
+        {chartData.length} observed scrape {chartData.length === 1 ? "pass" : "passes"} from{" "}
+        {formatUtcDateTime(chartData[0].timestamp)} to{" "}
+        {formatUtcDateTime(chartData[chartData.length - 1].timestamp)}. Blank cells are missing
+        observations; no values are inferred.
+      </p>
+
+      <div className="max-h-[560px] overflow-auto border-y border-rule">
+        <table
+          className="table-fixed border-separate border-spacing-0 text-data"
+          style={{ width: `${tableWidth}px`, minWidth: `${tableWidth}px` }}
+        >
+          <caption className="sr-only">
+            Concurrent player counts by genre and observed scrape timestamp in UTC. Empty cells
+            indicate no observation.
+          </caption>
+          <thead>
+            <tr>
+              <th
+                scope="col"
+                className="sticky left-0 top-0 z-30 w-44 border-b border-rule-strong bg-paper px-3 py-2 text-left font-medium text-ink-faint"
+                style={{ width: labelWidth, minWidth: labelWidth }}
+              >
+                Genre
+              </th>
+              {chartData.map((point, index) => (
+                <th
+                  key={point.t}
+                  scope="col"
+                  title={formatUtcDateTime(point.timestamp)}
+                  className="sticky top-0 z-20 border-b border-rule-strong bg-paper p-0 text-center font-medium text-ink-faint"
+                  style={{ width: cellWidth, minWidth: cellWidth, height: 54 }}
+                >
+                  {tickIndexes.has(index) && (
+                    <span className="block whitespace-nowrap px-1 text-[10px]">
+                      {formatGenreAxisDate(point.t, range)}
+                    </span>
+                  )}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {visibleSeries.map((genre) => {
+              const genreMax = maxByGenre.get(genre.key) ?? 0;
+              return (
+                <tr key={genre.key}>
+                  <th
+                    scope="row"
+                    title={genre.key}
+                    className="sticky left-0 z-10 max-w-44 truncate border-b border-r border-rule bg-paper px-3 py-1 text-left font-medium text-ink"
+                    style={{ width: labelWidth, minWidth: labelWidth, height: 30 }}
+                  >
+                    {genre.key}
+                  </th>
+                  {chartData.map((point) => {
+                    const value = point.values.get(genre.key);
+                    const observed = value !== undefined;
+                    const cellMax = normalized ? genreMax : maxPlayers;
+                    const colorValue = normalized && observed && genreMax > 0
+                      ? value / genreMax
+                      : value ?? 0;
+                    const colorMax = normalized ? 1 : cellMax;
+                    const title = observed
+                      ? `${genre.key}\n${formatCount(value)} concurrent players\n${formatUtcDateTime(point.timestamp)}`
+                      : `${genre.key}\nNo observation\n${formatUtcDateTime(point.timestamp)}`;
+                    return (
+                      <td
+                        key={point.t}
+                        title={title}
+                        aria-label={title}
+                        className="border-b border-r border-ground p-0"
+                        style={{ width: cellWidth, minWidth: cellWidth, height: 30 }}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="block h-6 w-full"
+                          style={{
+                            backgroundColor: observed
+                              ? getHeatmapCellColor(colorValue, colorMax)
+                              : tokens.colors.paper,
+                            backgroundImage: observed
+                              ? undefined
+                              : `repeating-linear-gradient(135deg, transparent, transparent 3px, ${tokens.colors.rule} 3px, ${tokens.colors.rule} 4px)`,
+                          }}
+                        />
+                        <span className="sr-only">{title}</span>
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }

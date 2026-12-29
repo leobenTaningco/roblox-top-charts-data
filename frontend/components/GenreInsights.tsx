@@ -116,12 +116,13 @@ export function GenreInsights({ range }: { range: GenreRangeKey }) {
       series.push({ key: "other-combinations", label: "Other", color: tokens.colors.inkSoft });
     }
 
-    const byTime = new Map<string, CombinationChartRow>();
+    const byTime = new Map<number, CombinationChartRow>();
     for (const point of trend) {
+      const timestamp = Date.parse(point.scraped_at);
       const row =
-        byTime.get(point.scraped_at) ??
+        byTime.get(timestamp) ??
         ({
-          t: Date.parse(point.scraped_at),
+          t: timestamp,
           label: formatUtc(point.scraped_at),
         } as CombinationChartRow);
       const comboKey = JSON.stringify([point.genre_l1, point.genre_l2]);
@@ -133,7 +134,7 @@ export function GenreInsights({ range }: { range: GenreRangeKey }) {
       if (seriesKey) {
         row[seriesKey] = (row[seriesKey] as number | undefined ?? 0) + point.total_players;
       }
-      byTime.set(point.scraped_at, row);
+      byTime.set(timestamp, row);
     }
 
     return {
@@ -176,6 +177,8 @@ export function GenreInsights({ range }: { range: GenreRangeKey }) {
                 type="number"
                 scale="time"
                 domain={["dataMin", "dataMax"]}
+                ticks={chartData.map((point) => point.t)}
+                interval="preserveStartEnd"
                 tickFormatter={(value: number) => formatGenreAxisDate(value, range)}
                 tickCount={range === "3d" ? 7 : range === "1w" ? 7 : 5}
                 minTickGap={24}
@@ -201,13 +204,14 @@ export function GenreInsights({ range }: { range: GenreRangeKey }) {
               {series.map((item) => (
                 <Line
                   key={item.key}
-                  type="monotone"
+                  type="linear"
                   dataKey={item.key}
                   name={item.label}
                   stroke={item.color}
                   strokeWidth={2}
                   dot={false}
                   activeDot={{ r: 5, stroke: tokens.colors.paper, strokeWidth: 2 }}
+                  connectNulls={false}
                 />
               ))}
             </LineChart>

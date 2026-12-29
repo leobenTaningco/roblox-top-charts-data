@@ -34,7 +34,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <SiteHeader />
         <main>{children}</main>
         <footer className="border-t-hairline border-rule py-6 text-center text-data text-ink-faint">
-          Data scraped from Roblox charts every 2 hours · public archive · not affiliated with
+          Data scraped from Roblox charts every 3 hours · public archive · not affiliated with
           Roblox Corporation
         </footer>
       </body>
