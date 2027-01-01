@@ -1,6 +1,11 @@
-/.claude/
 /.cursor/
 /.gemini/
 /.impeccable/
 /.env
 /.env.*
+/.claude/settings.local.json
+.claude/
+.github/
+.vscode/
+.ua/
+/.claude/
